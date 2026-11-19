@@ -1,0 +1,5 @@
+.brand-image{display:block;width:36px;height:36px;flex:none;border-radius:5px;background-repeat:no-repeat;background-size:197% 197%;background-position:44% 25%;filter:drop-shadow(0 0 8px rgba(53,203,230,.28))}
+.brand-compact .brand-image{width:28px;height:28px}
+.auth-card .brand-image{width:36px;height:36px}
+.splash-screen .brand-image{width:66px;height:66px}
+@media(max-width:760px){.brand-compact .brand-image{width:28px;height:28px}.splash-screen .brand-image{width:54px;height:54px}}

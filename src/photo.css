@@ -1,0 +1,6 @@
+.tank-art.has-photo{background-size:cover;background-position:center;background-repeat:no-repeat}
+.tank-art.has-photo:before{display:none}
+.tank-art.has-photo .art-glow,.tank-art.has-photo .art-plant,.tank-art.has-photo .art-fish,.tank-art.has-photo .art-caption{display:none}
+.field input[type=file]{height:auto;min-height:35px;padding:7px;color:#94b1b0;font-size:8px}
+.upload-preview{display:block;max-width:min(100%,440px);max-height:180px;object-fit:cover;border:1px solid var(--line)}
+.field-hint{color:#718f95;font-size:7px}

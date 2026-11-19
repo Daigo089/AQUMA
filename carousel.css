@@ -1,0 +1,5 @@
+/* Center the selected tank and keep its neighbours visible as a horizontal collection. */
+.tank-card{width:min(560px,72%);min-width:min(560px,72%)}
+.tank-track{gap:15px}
+@media(max-width:760px){.tank-card{width:84%;min-width:84%}.tank-track{gap:11px}}
+@media(max-width:370px){.tank-card{width:89%;min-width:89%}}
