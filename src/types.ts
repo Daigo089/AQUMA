@@ -7,11 +7,17 @@ export interface Tank {
   name: string;
   style: "forest" | "river" | "ocean";
   size: string;
+  lengthCm?: string;
+  widthCm?: string;
+  heightCm?: string;
   volume: number;
   startedAt: string;
   livestock: string;
   plants: string;
   equipment: string;
+  filterType?: string;
+  bacteriaProducts?: string;
+  waterConditionerProducts?: string;
   description: string;
   photo?: string;
   createdAt: string;

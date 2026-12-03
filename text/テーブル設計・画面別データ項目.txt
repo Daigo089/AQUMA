@@ -1,0 +1,317 @@
+AQUMA テーブル設計・ID・画面別データ項目
+作成日：2026年12月3日
+対象：AQUMA 水槽管理Webアプリ
+目的：現行モックからDBへ移行する際の初期設計案。PostgreSQLなどのリレーショナルDBを想定。
+
+============================================================
+1. 設計の前提
+============================================================
+- すべての本番データはユーザーIDで所有者を特定し、サーバー側でアクセス権を確認する。
+- IDはUUID（UUID v4またはv7）を採用する。画面にはIDを直接見せない。
+- 主キーは id、関連先を示す外部キーは user_id / tank_id などとする。
+- 日時はタイムゾーン付きUTCで保存し、画面表示時に利用者のタイムゾーンへ変換する。
+- 写真本体はDBではなくオブジェクトストレージに置き、DBには保存先キー・形式・サイズ等を置く。
+- パスワードはアプリDBで平文保存しない。本番認証サービスが発行するユーザーIDを users.id として利用する。
+- 以下の必須/任意は初期案。現行モックの入力項目から推定した内容を含む。
+
+============================================================
+2. テーブル一覧と関連
+============================================================
+users          1 ── N tanks
+tanks          1 ── N records
+tanks          1 ── N photos
+tanks          1 ── N chat_conversations
+chat_conversations 1 ── N chat_messages
+users          1 ── N user_settings
+users          1 ── N mission_claims
+
+初期構成は7テーブル：users, tanks, records, photos, chat_conversations,
+chat_messages, user_settings, mission_claims（実際は8テーブル）。
+AI利用量の記録はAI API導入時に ai_usage テーブルを追加する。
+
+============================================================
+3. テーブル定義案
+============================================================
+
+3.1 users（利用者プロフィール）
+- id UUID PK：認証サービスのユーザーID
+- display_name VARCHAR(40) NOT NULL：表示名
+- email VARCHAR(320) NOT NULL：メールアドレス（認証サービスを正とする場合は重複保持を避けてもよい）
+- level INTEGER NOT NULL DEFAULT 1：表示用レベル
+- experience_points INTEGER NOT NULL DEFAULT 0：経験値
+- created_at TIMESTAMPTZ NOT NULL
+- updated_at TIMESTAMPTZ NOT NULL
+- deleted_at TIMESTAMPTZ NULL：論理削除する場合のみ
+制約：level >= 1、experience_points >= 0。emailは必要に応じて一意制約。
+
+3.2 tanks（水槽）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- name VARCHAR(100) NOT NULL：水槽名
+- style VARCHAR(30) NOT NULL DEFAULT 'no_layout'：水槽タイプ（no_layout / planted / nature / marine / other）
+- style_note VARCHAR(100) NULL：任意の補足（例：ベアタンク、繁殖用）
+- size VARCHAR(100) NULL：サイズ表示文字列
+- length_cm NUMERIC(7,2) NULL：幅（cm、ユーザー入力）
+- width_cm NUMERIC(7,2) NULL：奥行き（cm、ユーザー入力）
+- height_cm NUMERIC(7,2) NULL：高さ（cm、ユーザー入力）
+- volume_liters NUMERIC(8,2) NULL：容量（リットル）
+- started_on DATE NULL：立ち上げ日
+- livestock TEXT NULL：飼育生体
+- plants TEXT NULL：水草
+- equipment TEXT NULL：設備
+- equipment_items JSONB NULL：機材の構造化リスト案（機材種別・名称・任意のメーカー/型番）。初期実装ではequipmentの自由記述でもよい
+- filter_type VARCHAR(40) NULL：フィルター方式（ユーザー確認値）
+- bacteria_products TEXT NULL：使用中のバクテリア剤（ユーザー入力）
+- water_conditioner_products TEXT NULL：カルキ抜き・水質調整剤（ユーザー入力）
+- description TEXT NULL：説明・管理メモ
+- created_at TIMESTAMPTZ NOT NULL
+- updated_at TIMESTAMPTZ NOT NULL
+- deleted_at TIMESTAMPTZ NULL：関連記録を保持する論理削除案
+索引： (user_id, deleted_at)、(user_id, name)。
+注意：現行の photo は photos テーブルへ移行する。
+
+3.3 records（管理記録・測定記録）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id：所有者を直接検証するため保持
+- tank_id UUID NOT NULL FK -> tanks.id
+- kind VARCHAR(20) NOT NULL：water / care / feeding / observation / measurement / note
+- title VARCHAR(160) NOT NULL
+- detail TEXT NULL
+- occurred_at TIMESTAMPTZ NOT NULL：記録対象の日時
+- temperature_c NUMERIC(5,2) NULL：水温 °C
+- ph NUMERIC(4,2) NULL
+- ammonia_mg_l NUMERIC(8,3) NULL
+- nitrite_mg_l NUMERIC(8,3) NULL
+- nitrate_mg_l NUMERIC(8,3) NULL
+- mood VARCHAR(30) NULL：元気 / 少し気になる / 要観察
+- created_at TIMESTAMPTZ NOT NULL：登録日時
+- updated_at TIMESTAMPTZ NOT NULL
+- archived_at TIMESTAMPTZ NULL：一覧から隠す日時（現行 archived を置換）
+索引：(user_id, tank_id, occurred_at DESC)、(user_id, kind, occurred_at DESC)。
+制約：kindは定義済み値のみ。測定値はNULL可、設定した物理範囲外の入力は画面/APIで検証。
+更新方針：初期版は更新日時を更新。訂正履歴を監査する必要が出たら record_revisions を追加。
+
+3.4 photos（写真メタデータ）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- tank_id UUID NOT NULL FK -> tanks.id
+- record_id UUID NULL FK -> records.id：記録に紐づく写真。水槽写真ならNULL
+- storage_key TEXT NOT NULL：非公開オブジェクトストレージ上のキー
+- original_filename VARCHAR(255) NULL
+- mime_type VARCHAR(100) NOT NULL
+- size_bytes BIGINT NOT NULL
+- width INTEGER NULL
+- height INTEGER NULL
+- created_at TIMESTAMPTZ NOT NULL
+- expires_at TIMESTAMPTZ NULL：6か月保存を採用する場合の期限
+- deleted_at TIMESTAMPTZ NULL
+- purpose VARCHAR(20) NOT NULL DEFAULT 'tank'：tank / record / ai_reference
+索引：(user_id, tank_id)、(expires_at) WHERE deleted_at IS NULL。
+制約：size_bytes > 0。外部公開URLを恒久保存せず、認可後に期限付きURLを発行する。
+
+3.5 chat_conversations（相談スレッド）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- tank_id UUID NOT NULL FK -> tanks.id
+- title VARCHAR(160) NULL：会話タイトル
+- created_at TIMESTAMPTZ NOT NULL
+- updated_at TIMESTAMPTZ NOT NULL
+- deleted_at TIMESTAMPTZ NULL
+索引：(user_id, tank_id, updated_at DESC)。
+
+3.6 chat_messages（相談メッセージ）
+- id UUID PK
+- conversation_id UUID NOT NULL FK -> chat_conversations.id
+- user_id UUID NOT NULL FK -> users.id：所有者確認用
+- role VARCHAR(20) NOT NULL：user / assistant / system
+- body TEXT NOT NULL
+- created_at TIMESTAMPTZ NOT NULL
+- model VARCHAR(100) NULL：AI導入時のモデル識別子
+- input_tokens INTEGER NULL
+- output_tokens INTEGER NULL
+索引：(conversation_id, created_at)、(user_id, created_at)。
+注意：system指示や内部情報を利用者に返さない。保持期間・削除方針を定める。
+
+3.7 user_settings（利用者設定）
+- user_id UUID PK FK -> users.id
+- notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE
+- unit_system VARCHAR(20) NOT NULL DEFAULT 'metric'：metric / imperial
+- timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Tokyo'
+- updated_at TIMESTAMPTZ NOT NULL
+
+3.8 mission_claims（ミッション受取履歴）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- mission_key VARCHAR(80) NOT NULL
+- claimed_on DATE NOT NULL：利用者のタイムゾーン上の日付
+- experience_points INTEGER NOT NULL
+- created_at TIMESTAMPTZ NOT NULL
+制約：UNIQUE(user_id, mission_key, claimed_on) で同日二重受取を防止。
+
+3.9 ai_usage（将来追加：AI利用量）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- conversation_id UUID NULL FK -> chat_conversations.id
+- request_type VARCHAR(30) NOT NULL：text / image / analysis
+- model VARCHAR(100) NOT NULL
+- input_tokens INTEGER NULL
+- output_tokens INTEGER NULL
+- estimated_cost NUMERIC(12,6) NULL
+- created_at TIMESTAMPTZ NOT NULL
+用途：月間上限、費用監視、障害調査。利用上限はサーバー側で強制する。
+
+3.10 tank_draft_extractions（将来追加：写真からの仮登録データ）
+- id UUID PK
+- user_id UUID NOT NULL FK -> users.id
+- source_photo_id UUID NOT NULL FK -> photos.id
+- proposed_fields JSONB NOT NULL：AIが提案した水槽項目
+- field_confidence JSONB NULL：項目ごとの信頼度・根拠
+- status VARCHAR(20) NOT NULL：pending / confirmed / discarded / expired
+- created_at TIMESTAMPTZ NOT NULL
+- reviewed_at TIMESTAMPTZ NULL
+用途：写真解析結果を確認前に本登録のtanksへ反映しないための一時保存。確認後にユーザーの編集済み内容をtanksへ登録し、下書きをconfirmedにする。
+
+============================================================
+4. IDの採番・受け渡しルール
+============================================================
+- users.id：認証サービスが発行するUUIDを使用。
+- tank_id：水槽作成時にサーバーまたはDBでUUID発行。
+- record_id：記録作成時にUUID発行。
+- photo_id：写真メタデータ作成時にUUID発行。storage_keyにも推測困難なUUIDを含める。
+- conversation_id / message_id：会話・メッセージ作成時にUUID発行。
+- フロントエンドはIDを受け取って関連画面遷移に利用する。画面から送られたuser_idを信用せず、ログインセッションから所有者を決める。
+- 更新・削除APIでは、対象IDに加えてログイン中ユーザーの所有権を毎回検証する。
+- IDは秘密情報ではない。UUIDを使うだけで認可の代替にはならない。
+
+============================================================
+5. 画面ごとに必要なデータ
+============================================================
+表記：読=画面表示、作=新規作成、更=更新、削=削除/アーカイブ。
+
+F-1 起動画面
+- 読：認証セッション有無、初回案内済み状態（DB必須ではなく端末設定でもよい）
+- 遷移：ログイン状態に応じてF-6またはF-2/F-3
+
+F-2 初回紹介画面
+- 読：紹介コンテンツ（静的データ）
+- 更：紹介表示済みフラグ（端末またはuser_settings）
+
+F-3 ログイン画面
+- 入力：email、password
+- 処理：認証サービスでログイン。アプリDBへパスワードを保存しない。
+- 取得：認証セッション、usersプロフィール
+
+F-4 新規登録画面
+- 入力：display_name、email、password、必要なら規約同意
+- 作：認証アカウントとusersプロフィール
+- 表示：入力検証、確認メール送信・失敗状態
+
+F-5 パスワード再設定画面
+- 入力：email、再設定トークン、新しいpassword（サービス方式による）
+- 処理：認証サービスの再設定フロー
+
+F-6 水槽一覧画面
+- 読：ログイン中userのtanks、各水槽の代表写真、直近記録・測定値、user経験値
+- 操作：水槽選択、作成、グラフ/分析等への移動
+
+F-7 水槽登録・編集画面
+- 読：編集時のtanks行
+- 作/更：name, style, style_note, size, volume_liters, started_on, livestock, plants, equipment/equipment_items, description
+- 写真：photos作成または既存写真の差替え
+- 新規登録時はF-7内で2段階にする。第1段階で写真を選択し、第2段階で情報を確認・編集する。
+- 写真はブラウザー内で縮小する。解析を実行した場合はGitHub Codespace内のOllamaへ送信するが、外部AI事業者へは送らない。
+- 手入力では水槽名のみ必須。水槽タイプは「レイアウトなし（機材中心）」「水草レイアウト」「自然・渓流風」「海水・サンゴ」「その他」から選び、サイズ・水量・生体・水草・機材は任意とする。
+- 「レイアウトなし（機材中心）」でも水槽を完了登録でき、水草は任意/該当なしとして扱う。機材は複数選択チップ（フィルター、エアポンプ/エアレーション、ヒーター、照明、冷却ファン/クーラー、CO2、その他）と自由記述を併用する案。
+- 寸法、フィルター方式・型番、ヒーター設定、正確な生体数、バクテリア剤・カルキ抜き等の商品名や使用状況は写真から確定しないため、AI候補にせずユーザーが確認画面で入力する。
+- 写真を選ぶだけで登録完了にはしない。AI候補をレビュー画面に出し、ユーザーが確認・編集して「この内容で水槽を登録」を押した後にtanksを作成する。
+- 削：水槽の論理削除。記録・写真をどう扱うか確認後に実行。
+
+F-8 水槽ホーム画面
+- 読：選択tank、直近のrecords、最新measurement、写真、記録件数
+- 操作：記録追加、記録一覧、グラフ、相談、水槽編集
+
+F-9 記録一覧画面
+- 読：records（tank join、必要に応じ全水槽）、tanks選択肢
+- 絞込：kind、tank_id、searchTerm、日付範囲（将来拡張）
+- 操作：記録追加、詳細表示、CSV/文書出力
+
+F-10 記録追加・編集画面
+- 読：編集時records行、水槽選択肢
+- 作/更：tank_id, kind, title, detail, occurred_at, 測定値, mood
+- 写真：photos行作成、アップロード先ストレージへ画像保存
+- 検証：所有権、必須項目、日時形式、数値範囲、ファイル形式/サイズ
+
+F-11 記録詳細画面
+- 読：record、関連tank、関連photos
+- 操作：編集、アーカイブ（archived_at設定）
+
+F-12 AIチャット画面
+- 読：対象tank、chat_conversations、chat_messages、関連する必要最小限のrecords、写真任意
+- 作：会話、user/assistant message、AI利用量(ai_usage)
+- 更：水槽別メモを保持するなら tank_notes テーブル追加（現行はlocalStorage）
+- 削：会話とメッセージを同一トランザクションまたは論理削除で削除
+- セキュリティ：AIへ送信する範囲を利用者に説明し、APIキーはサーバーで保持
+
+F-13 データグラフ画面
+- 読：選択tankのrecords(kind=measurement)、期間、系列（水温/pH/硝酸塩）
+- 絞込：tank_id, date range, metric
+- 計算：グラフ座標・統計値は原則画面側で計算可能
+
+F-14 分析・気づき画面
+- 読：選択tankのrecords、日別記録状況、mission_claims、users経験値
+- 作：ミッション受取時mission_claimsと経験値更新（重複防止の一括処理）
+- 注意：分析結果の生成元と作成日時を表示。AI未接続時はルールベース/デモと明示。
+
+F-15 設定画面
+- 読/更：user_settings（通知設定、単位、タイムゾーン）
+- 操作：ログアウト、データエクスポート、アカウント削除（本番実装時）
+- 注意：通知設定だけでは通知機能にならない。配信処理・許可状態が別途必要。
+
+F-16 アカウント情報画面
+- 読/更：users.display_name, email（メール変更は認証サービス経由）
+- 操作：ログアウト、アカウント削除、関連データ削除要求
+
+F-7 登録フロー詳細（新規）
+- 第1段階：写真選択画面。写真を端末内で縮小し、外部に送信しない旨を明示する。
+- 「写真を確認して次へ」は写真選択後に有効にする。
+- 第2段階：写真プレビューと水槽情報フォームを表示する。利用者が内容を確認・編集する。
+- 水槽名のみ必須。水槽タイプ、サイズ、水量、生体、水草、機材、メモは任意項目とし、機材中心/レイアウトなしも登録できる。
+- 「確認して登録」を押すまでは水槽一覧へ登録しない。押下後に初めて水槽と写真をローカル保存する。
+- 写真を外部送信しない要件とAI自動判定は同時には満たせないため、現行フローではAI判定を行わずフォーム入力を利用する。
+
+============================================================
+6. 現行モックの項目との対応
+============================================================
+src/types.ts Tank.id       -> tanks.id
+src/types.ts AquariumRecord.id -> records.id
+AquariumRecord.tankId      -> records.tank_id
+AppData.user               -> users（現在はローカルプロフィール）
+ChatMessage.id             -> chat_messages.id
+loadChatHistory            -> chat_conversations + chat_messages（現在はlocalStorage）
+Tank.photo / Record.photo  -> photos + オブジェクトストレージ
+archived                   -> records.archived_at
+level / xp                 -> users.level / users.experience_points
+
+============================================================
+7. 実装時の注意・移行順
+============================================================
+1) 認証方式とDBサービスを選定し、users/tanks/recordsを作る。
+2) 全テーブルに所有者検査を設定し、別ユーザーの行を読めないことを確認する。
+3) localStorageからJSONエクスポートできるようにし、既存データ移行手段を準備する。
+4) 水槽・記録のAPIを作り、画面をローカル保存からAPI保存へ切り替える。
+5) 写真をオブジェクトストレージへ移し、期限管理を実装する。
+6) チャット履歴・設定・ミッションを移行する。
+7) AIを導入する場合はサーバー経由にし、利用量と費用の上限を設ける。
+
+============================================================
+8. 水槽登録を楽にするUX方針
+============================================================
+- 最初に必須なのは水槽名だけとし、登録後に情報を追加できる。
+- 登録開始時に「写真から候補を作る」「自分で入力」の二択を提示する。
+- 写真解析は入力の省力化であり、自動確定ではない。結果を確認してから保存する。
+- 水草レイアウトを前提にせず、機材中心・魚のみ・水草なし・その他を自然に選べる。
+- わからない項目を空欄/未設定のまま進められるようにする。「未入力」をエラー扱いしない。
+- 画像だけでは判断できない項目は質問を増やさず、任意項目として後から登録できるようにする。
+- AI候補の項目ごとに「写真から推定」「ユーザー確認済み」を区別する設計を将来追加できる。
+
+この文書は設計案であり、DB製品固有のSQLやセキュリティポリシーは未確定。認証サービス、写真保管方式、記録訂正・削除方針を決めた後に物理設計へ進む。

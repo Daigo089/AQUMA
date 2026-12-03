@@ -77,6 +77,20 @@ async function imageToData(file: File): Promise<string> {
   } finally { URL.revokeObjectURL(source); }
 }
 
+async function imageForAnalysis(dataUrl: string): Promise<string> {
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  const scale = Math.min(1, 896 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("写真を解析用に準備できませんでした。");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", .68);
+}
+
 function Icon({ children }: { children: ReactNode }) { return <span className="icon" aria-hidden="true">{children}</span>; }
 function Brand({ compact = false }: { compact?: boolean }) { return <span className={`brand ${compact ? "brand-compact" : ""}`}><span className="brand-image" style={{ backgroundImage: `url(${logoImage})` }} aria-hidden="true"/><b>AQUMA</b></span>; }
 function Button({ children, variant = "secondary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
@@ -193,16 +207,23 @@ export default function App() {
     setScreen("F-6");
   }
   function logout() { signOut(); setScreen("F-3"); setHistory([]); notify("ログアウトしました"); }
-  function sendChat(text: string) {
+  async function sendChat(text: string) {
     const currentTankId = tank?.id ?? "";
     const userMessage: ChatMessage = { id: uid("chat"), role: "user", text, createdAt: new Date().toISOString() };
-    const measurement = records.find((item) => item.kind === "measurement");
-    const savedMemory = chatMemories[currentTankId]?.trim();
-    const reply = `デモ回答です。${savedMemory ? `この水槽のメモ「${savedMemory}」を会話の前提として表示しています。` : "水槽メモを登録すると、相談時に確認できます。"}${tank?.name ?? "選択中の水槽"}では、${measurement ? `直近の測定値は水温${measurement.temperature ?? "未記録"}°C、pH ${measurement.ph ?? "未記録"}、硝酸塩${measurement.nitrate ?? "未記録"}mg/Lです。` : "測定値の記録がまだありません。"} まず直近数日の水温・水質と、生体の食欲や呼吸の様子を並べて確認してください。急な変化が続く場合は、測定器の再確認と段階的な対応をおすすめします。これは診断ではなく、記録をもとにした確認候補です。`;
-    const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: reply, createdAt: new Date().toISOString() };
-    const nextHistory = { ...chatHistory, [currentTankId]: [...(chatHistory[currentTankId] ?? []), userMessage, assistantMessage] };
-    setChatHistory(nextHistory);
-    if (!saveChatHistory(nextHistory)) notify("会話をこのブラウザに保存できませんでした。空き容量を確認してください。");
+    const pendingHistory = { ...chatHistory, [currentTankId]: [...(chatHistory[currentTankId] ?? []), userMessage] };
+    setChatHistory(pendingHistory);
+    saveChatHistory(pendingHistory);
+    try {
+      const result = await fetch("/api/ai/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, context: JSON.stringify({ tank, records: records.slice(0, 30), memory: chatMemories[currentTankId] ?? "" }) }) });
+      const payload = await result.json() as { text?: string; error?: string };
+      if (!result.ok || !payload.text) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
+      const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: payload.text, createdAt: new Date().toISOString() };
+      const nextHistory = { ...pendingHistory, [currentTankId]: [...pendingHistory[currentTankId], assistantMessage] };
+      setChatHistory(nextHistory);
+      if (!saveChatHistory(nextHistory)) notify("会話を保存できませんでした。ブラウザーの空き容量を確認してください。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "AIに接続できません。起動状態を確認してください。");
+    }
   }
   function saveTankMemory(id: string, note: string) {
     const nextMemories = { ...chatMemories, [id]: note };
@@ -319,7 +340,7 @@ function EmptyState({ title, text, action }: { title: string; text: string; acti
 
 function TankHome({ tank, records, latest, onAdd, onRecords, onChart, onAI, onEdit, onMission, claims }: { tank: Tank; records: AquariumRecord[]; latest?: AquariumRecord; onAdd: () => void; onRecords: () => void; onChart: () => void; onAI: () => void; onEdit: () => void; onMission: (key: string, xp: number) => void; claims: string[] }) {
   const todayDone = records.some((item) => item.kind === "observation" && new Date(item.date).toLocaleDateString("sv-SE") === todayKey()) || claims.includes(`${todayKey()}-tank-observation`);
-  return <><PageHeading eyebrow="水槽の記録" title={tank.name} description={`${tank.size || "サイズ未登録"}${tank.volume ? ` · ${tank.volume} L` : ""}`} action={<div className="heading-actions"><Button onClick={onEdit}>水槽情報を編集</Button><Button variant="primary" onClick={onAdd}>＋ 今日の様子を記録</Button></div>}/><div className="beginner-tip"><b>毎日の管理は、まず「よく見る」ことから。</b><span>魚の泳ぎ方や食べ方など、気づいた変化があれば記録しましょう。水質測定や水換えは、必要なときに行った内容を残せば十分です。</span></div><div className="tank-home-layout"><div className="tank-home-main"><TankArt tank={tank} className="tank-home-art"/><div className="reading-strip"><Metric label="水温" value={latest?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latest?.ph?.toFixed(1) ?? "—"}/><Metric label="アンモニア" value={latest?.ammonia?.toString() ?? "—"} unit="mg/L"/><Metric label="亜硝酸" value={latest?.nitrite?.toString() ?? "—"} unit="mg/L"/><Metric label="硝酸塩" value={latest?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><section className="surface-panel"><div className="panel-title-row"><div><p className="eyebrow">最近の記録</p><h2>水槽の様子</h2></div><button className="link-button" onClick={onRecords}>記録をすべて見る →</button></div>{records.slice(0, 4).map((record) => <RecordRow key={record.id} record={record} onClick={onRecords}/>)}{!records.length && <EmptyState title="記録はまだありません" text="観察したことを一言残してみましょう。" action={<Button variant="primary" onClick={onAdd}>今日の様子を記録</Button>}/>}</section></div><aside className="tank-home-aside"><section className="surface-panel tank-facts"><div className="panel-title-row"><div><p className="eyebrow">水槽の情報</p><h2>プロフィール</h2></div></div><Fact label="飼育生体" value={tank.livestock}/><Fact label="水草" value={tank.plants}/><Fact label="使用機材" value={tank.equipment}/><Fact label="メモ" value={tank.description}/>{tank.startedAt && <div className="started-note">飼い始めた日 <b>{new Date(`${tank.startedAt}T00:00:00`).toLocaleDateString("ja-JP")}</b></div>}</section><button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質の変化を見る</b><small>水温やpHの記録を比べる</small></div><i>→</i></button><button className="chart-callout ai-callout" onClick={onAI}><span>✳</span><div><b>記録について相談する</b><small>入力済みの内容を振り返る</small></div><i>→</i></button><div className="care-prompt"><span>今日の観察</span><b>{todayDone ? "今日の観察を記録しました" : "いつもと違う様子はありますか？"}</b><p>変化がなければ記録は不要です。気になったことだけ残しましょう。</p>{todayDone ? <span className="mission-status done">記録済み</span> : <Button onClick={() => onMission("tank-observation", 5)}>観察を記録する</Button>}</div></aside></div></>;
+  return <><PageHeading eyebrow="水槽の記録" title={tank.name} description={`${tank.size || "サイズ未登録"}${tank.volume ? ` · ${tank.volume} L` : ""}`} action={<div className="heading-actions"><Button onClick={onEdit}>水槽情報を編集</Button><Button variant="primary" onClick={onAdd}>＋ 今日の様子を記録</Button></div>}/><div className="beginner-tip"><b>毎日の管理は、まず「よく見る」ことから。</b><span>魚の泳ぎ方や食べ方など、気づいた変化があれば記録しましょう。水質測定や水換えは、必要なときに行った内容を残せば十分です。</span></div><div className="tank-home-layout"><div className="tank-home-main"><TankArt tank={tank} className="tank-home-art"/><div className="reading-strip"><Metric label="水温" value={latest?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latest?.ph?.toFixed(1) ?? "—"}/><Metric label="アンモニア" value={latest?.ammonia?.toString() ?? "—"} unit="mg/L"/><Metric label="亜硝酸" value={latest?.nitrite?.toString() ?? "—"} unit="mg/L"/><Metric label="硝酸塩" value={latest?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><section className="surface-panel"><div className="panel-title-row"><div><p className="eyebrow">最近の記録</p><h2>水槽の様子</h2></div><button className="link-button" onClick={onRecords}>記録をすべて見る →</button></div>{records.slice(0, 4).map((record) => <RecordRow key={record.id} record={record} onClick={onRecords}/>)}{!records.length && <EmptyState title="記録はまだありません" text="観察したことを一言残してみましょう。" action={<Button variant="primary" onClick={onAdd}>今日の様子を記録</Button>}/>}</section></div><aside className="tank-home-aside"><section className="surface-panel tank-facts"><div className="panel-title-row"><div><p className="eyebrow">水槽の情報</p><h2>プロフィール</h2></div></div><Fact label="飼育生体" value={tank.livestock}/><Fact label="水草" value={tank.plants}/><Fact label="使用機材" value={tank.equipment}/><Fact label="フィルター種類" value={tank.filterType ?? ""}/><Fact label="寸法" value={tank.lengthCm || tank.widthCm || tank.heightCm ? `${tank.lengthCm || "?"} × ${tank.widthCm || "?"} × ${tank.heightCm || "?"} cm` : ""}/><Fact label="バクテリア剤" value={tank.bacteriaProducts ?? ""}/><Fact label="カルキ抜き・調整剤" value={tank.waterConditionerProducts ?? ""}/><Fact label="メモ" value={tank.description}/>{tank.startedAt && <div className="started-note">飼い始めた日 <b>{new Date(`${tank.startedAt}T00:00:00`).toLocaleDateString("ja-JP")}</b></div>}</section><button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質の変化を見る</b><small>水温やpHの記録を比べる</small></div><i>→</i></button><button className="chart-callout ai-callout" onClick={onAI}><span>✳</span><div><b>記録について相談する</b><small>入力済みの内容を振り返る</small></div><i>→</i></button><div className="care-prompt"><span>今日の観察</span><b>{todayDone ? "今日の観察を記録しました" : "いつもと違う様子はありますか？"}</b><p>変化がなければ記録は不要です。気になったことだけ残しましょう。</p>{todayDone ? <span className="mission-status done">記録済み</span> : <Button onClick={() => onMission("tank-observation", 5)}>観察を記録する</Button>}</div></aside></div></>;
 }
 
 function Fact({ label, value }: { label: string; value: string }) { return <div className="fact-row"><span>{label}</span><p>{value || "未登録"}</p></div>; }
@@ -327,25 +348,75 @@ function RecordRow({ record, onClick }: { record: AquariumRecord; onClick: () =>
 
 function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (tank: Tank) => void; onCancel: () => void; onDelete?: () => void }) {
   const [form, setForm] = useState(() => tank ? { ...tank } : { id: uid("tank"), name: "", style: "forest" as Tank["style"], size: "", volume: 0, startedAt: "", livestock: "", plants: "", equipment: "", description: "", createdAt: new Date().toISOString() });
+  const [step, setStep] = useState<"photo" | "details">(tank ? "details" : "photo");
   const [error, setError] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisNotice, setAnalysisNotice] = useState("");
   function update<K extends keyof Tank>(key: K, value: Tank[K]) { setForm((current) => ({ ...current, [key]: value })); }
+  async function choosePhoto(file?: File) {
+    if (!file) return;
+    setError("");
+    try { update("photo", await imageToData(file)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "画像を読み込めませんでした。"); }
+  }
+  async function analyzePhoto() {
+    if (!form.photo || analyzing) return;
+    setAnalyzing(true); setError(""); setAnalysisNotice("");
+    try {
+      const analysisImage = await imageForAnalysis(form.photo);
+      const response = await fetch("/api/ai/analyze-tank", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: analysisImage }) });
+      const payload = await response.json() as { text?: string; error?: string };
+      if (!response.ok || !payload.text) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
+      const text = payload.text.replace(/```(?:json)?/gi, "").replace(/```/g, "").trim();
+      const jsonText = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+      const raw = JSON.parse(jsonText || text) as Record<string, unknown>;
+      const aliases: Record<string, keyof Pick<Tank, "style" | "livestock" | "plants" | "equipment" | "description">> = { style: "style", tankStyle: "style", tank_style: "style", aquarium_style: "style", 水槽スタイル: "style", livestock: "livestock", fish: "livestock", fish_species: "livestock", 生体: "livestock", plants: "plants", aquatic_plants: "plants", 水草: "plants", equipment: "equipment", visibleEquipment: "equipment", visible_equipment: "equipment", 機材: "equipment", description: "description", notes: "description", 確認事項: "description" };
+      const fields: Partial<Pick<Tank, "style" | "livestock" | "plants" | "equipment" | "description">> = {};
+      for (const [key, value] of Object.entries(raw)) {
+        const field = aliases[key];
+        const normalizedValue = Array.isArray(value) ? value.filter((part): part is string => typeof part === "string").join("、") : value;
+        if (!field || typeof normalizedValue !== "string" || !normalizedValue.trim()) continue;
+        if (field === "style") {
+          const normalized = normalizedValue.trim().toLowerCase();
+          if (["forest", "river", "ocean"].includes(normalized)) fields.style = normalized as Tank["style"];
+          else if (normalized.includes("海水") || normalized.includes("marine")) fields.style = "ocean";
+          else if (normalized.includes("渓流") || normalized.includes("river")) fields.style = "river";
+          else if (normalized.includes("水草") || normalized.includes("nature") || normalized.includes("forest")) fields.style = "forest";
+        } else fields[field] = normalizedValue.trim();
+      }
+      const entries = Object.entries(fields).filter(([, value]) => Boolean(value));
+      if (!entries.length) {
+        setAnalysisNotice("AIは写真から確かな候補を見つけられませんでした。分かる情報を下の欄に入力してください。");
+        return;
+      }
+      setForm((current) => ({ ...current, ...fields }));
+      setAnalysisNotice(`${entries.length}項目を候補として入力しました。写真と照らし合わせて確認してください。`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "写真を解析できませんでした。もう一度お試しください。"); }
+    finally { setAnalyzing(false); }
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!form.name.trim()) { setError("水槽名を入力してください。"); return; }
     onSave({ ...form, name: form.name.trim(), volume: Number(form.volume) || 0 });
   }
-  return <><PageHeading eyebrow="水槽の準備" title={tank ? "水槽の情報を編集" : "水槽を登録"} description="水槽名だけで登録できます。分からない項目は空欄のままにして、あとから追加できます。"/><form className="surface-panel editor-form" onSubmit={submit}><div className="editor-grid">
+  if (step === "photo") return <><PageHeading eyebrow="水槽の準備 · 1 / 2" title="水槽の写真を選ぶ" description="写真は任意です。後から登録することもできます。"/><section className="surface-panel editor-form tank-photo-step"><label className="field wide">水槽の写真（任意）<input type="file" accept="image/*" onChange={(event) => void choosePhoto(event.target.files?.[0])}/><small className="field-hint">選んだ写真は次の画面で確認できます。画像は最大8MB。</small></label>{form.photo && <img className="upload-preview" src={form.photo} alt="選択した水槽写真のプレビュー"/>}{error && <p className="form-error" role="alert">{error}</p>}<div className="local-photo-notice"><b>写真の取り扱い</b><span>AI解析を実行した場合、写真はGitHub Codespaceへ送られ、そこで処理されます。</span></div><div className="form-footer"><Button type="button" onClick={onCancel}>キャンセル</Button><span/><Button type="button" onClick={() => setStep("details")}>写真を使わず入力</Button><Button type="button" variant="primary" disabled={!form.photo} onClick={() => setStep("details")}>写真を確認して次へ</Button></div></section></>;
+
+  return <><PageHeading eyebrow={tank ? "水槽の準備" : "水槽の準備 · 2 / 2"} title={tank ? "水槽の情報を編集" : "情報を確認して登録"} description="内容を確認し、必要な項目を編集してください。水槽名以外は空欄でも登録できます。"/><form className="surface-panel editor-form" onSubmit={submit}>{!tank && <div className="local-photo-notice"><b>登録前の確認</b><span>画像解析時は写真をGitHub Codespaceへ送り、そこで処理します。候補を確認・編集してから登録してください。</span></div>}{!tank && form.photo && <div className="local-ai-actions"><Button type="button" disabled={analyzing} onClick={() => void analyzePhoto()}>{analyzing ? "AIが写真を解析中…時間がかかることがあります" : "AIで写真から候補を作る"}</Button><small>AIは写真から読み取れる候補だけを提示します。寸法や使用製品などはご自身で入力してください。</small>{analysisNotice && <p className="analysis-notice" role="status">{analysisNotice}</p>}</div>}{!tank && !form.photo && analysisNotice && <p className="analysis-notice" role="status">{analysisNotice}</p>}<div className="editor-grid">
     <label className="field wide">水槽の名前（必須） <input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="例：リビングの水槽" required maxLength={40}/></label>
     <label className="field">水槽スタイル <select value={form.style} onChange={(e) => update("style", e.target.value as Tank["style"])}><option value="forest">水草レイアウト</option><option value="river">渓流・自然</option><option value="ocean">ブルー・海水風</option></select></label>
-    <label className="field">水槽サイズ（任意） <input value={form.size} onChange={(e) => update("size", e.target.value)} placeholder="分からなければ空欄でOK"/></label>
-    <label className="field wide">水槽の写真 <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) void imageToData(file).then((photo) => update("photo", photo)).catch((reason: Error) => setError(reason.message)); }}/>{form.photo && <img className="upload-preview" src={form.photo} alt="水槽写真プレビュー"/>}<small className="field-hint">画像は縮小してこのブラウザに保存します（最大8MB）。</small></label>
+    <label className="field">水槽サイズ（任意） <input value={form.size} onChange={(e) => update("size", e.target.value)} placeholder="例：小型、60cm規格など"/></label>
+    <div className="field-group wide"><p className="field-group-label">水槽の寸法（任意） <span>写真から正確に判断できないため、分かる場合だけ入力</span></p><div className="measurement-inputs"><label className="field">幅 (cm)<input type="number" min="1" max="1000" value={form.lengthCm ?? ""} onChange={(e) => update("lengthCm", e.target.value)} placeholder="60"/></label><label className="field">奥行き (cm)<input type="number" min="1" max="1000" value={form.widthCm ?? ""} onChange={(e) => update("widthCm", e.target.value)} placeholder="30"/></label><label className="field">高さ (cm)<input type="number" min="1" max="1000" value={form.heightCm ?? ""} onChange={(e) => update("heightCm", e.target.value)} placeholder="36"/></label></div></div>
+    {tank && <label className="field wide">水槽の写真 <input type="file" accept="image/*" onChange={(e) => void choosePhoto(e.target.files?.[0])}/>{form.photo && <img className="upload-preview" src={form.photo} alt="水槽写真プレビュー"/>}<small className="field-hint">画像は端末内で縮小して保存します（最大8MB）。外部送信はしません。</small></label>}
     <label className="field">水量（L・任意） <input type="number" min="0" max="5000" value={form.volume || ""} onChange={(e) => update("volume", Number(e.target.value))} placeholder="分かれば入力"/></label>
     <label className="field">飼い始めた日（任意） <input type="date" value={form.startedAt} onChange={(e) => update("startedAt", e.target.value)}/></label>
     <label className="field wide">飼っている魚や生き物（任意） <textarea value={form.livestock} onChange={(e) => update("livestock", e.target.value)} rows={2} placeholder="例：メダカ 5匹。まだ分からなくても大丈夫です。"/></label>
     <label className="field wide">水草（任意） <textarea value={form.plants} onChange={(e) => update("plants", e.target.value)} rows={2} placeholder="水草があれば名前を入力"/></label>
-    <label className="field wide">使っている機材（任意） <textarea value={form.equipment} onChange={(e) => update("equipment", e.target.value)} rows={2} placeholder="例：フィルター、照明、ヒーター"/></label>
+    <label className="field">フィルターの種類（任意） <select value={form.filterType ?? ""} onChange={(e) => update("filterType", e.target.value)}><option value="">選択してください／不明</option><option>外部式</option><option>上部式</option><option>外掛け式</option><option>底面式</option><option>スポンジ式</option><option>投げ込み式</option><option>オーバーフロー</option><option>その他</option></select><small className="field-hint">写真では種類を誤認することがあるため、分かる場合だけ選択してください。</small></label>
+    <label className="field wide">その他の機材（任意） <textarea value={form.equipment} onChange={(e) => update("equipment", e.target.value)} rows={2} placeholder="例：ヒーター、エアポンプ、照明。型番が分かれば一緒に入力"/></label>
+    <label className="field wide">使っているバクテリア剤（任意） <textarea value={form.bacteriaProducts ?? ""} onChange={(e) => update("bacteriaProducts", e.target.value)} rows={2} placeholder="商品名、使用量、使用頻度など。使っていない・不明なら空欄"/></label>
+    <label className="field wide">使っているカルキ抜き・水質調整剤（任意） <textarea value={form.waterConditionerProducts ?? ""} onChange={(e) => update("waterConditionerProducts", e.target.value)} rows={2} placeholder="商品名、使用量など。使っていない・不明なら空欄"/></label>
     <label className="field wide">メモ（任意） <textarea value={form.description} onChange={(e) => update("description", e.target.value)} rows={3} placeholder="水槽について気づいたこと"/></label>
-  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">水槽を保存</Button></div></form></>;
+  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}{!tank && <Button type="button" onClick={() => setStep("photo")}>写真を選び直す</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">{tank ? "変更を保存" : "確認して登録"}</Button></div></form></>;
 }
 
 function RecordList({ records, tanks, filter, setFilter, search, setSearch, tankFilter, setTankFilter, onAdd, onOpen, onTank }: { records: AquariumRecord[]; tanks: Tank[]; filter: RecordKind | "all"; setFilter: (kind: RecordKind | "all") => void; search: string; setSearch: (value: string) => void; tankFilter: string; setTankFilter: (id: string) => void; onAdd: () => void; onOpen: (id: string) => void; onTank: (id: string) => void }) {
@@ -401,13 +472,13 @@ function AIChat({ tank, tanks, records, messages, memory, onSend, onMemorySave, 
   return <>
     <PageHeading eyebrow="水槽の相談" title="AIに相談する" description="会話履歴と水槽メモを、このブラウザに水槽ごとに保存します。" action={<div className="heading-actions"><select className="tank-select" value={tank?.id ?? ""} onChange={(e) => onTankChange(e.target.value)}>{tanks.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><Button disabled={!messages.length} onClick={() => { if (tank && window.confirm(`「${tank.name}」の会話履歴を削除しますか？`)) onClearHistory(tank.id); }}>履歴を削除</Button></div>}/>
     <div className="chat-layout">
-      <div className="chat-disclaimer"><span>✳</span><div><b>会話の保存について</b><p>履歴と水槽メモはこのブラウザに保存されます。別の端末とは同期されません。AIモデルには未接続のため、回答はデモです。</p></div><i>DEMO</i></div>
+      <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>質問と水槽情報はGitHub Codespaceへ送られ、そこで処理されます。外部AIサービスには送信しません。会話履歴と水槽メモはこのブラウザーに保存されます。</p></div><i>AI</i></div>
       <div className="chat-window">
         <div className="chat-context">{tank ? <TankArt tank={tank}/> : <div className="chat-no-tank">水槽未登録</div>}<div><span className="eyebrow">相談する水槽</span><b>{tank?.name ?? "水槽未選択"}</b><small>{records.length}件の記録 · 会話 {messages.length}件</small></div></div>
         {tank && <details className="chat-memory" open={Boolean(memory)}><summary>この水槽について覚えておくメモ {memory ? "・登録済み" : "・未登録"}</summary><p>魚の種類や気になっていることなど、次の相談でも確認したい内容を記入します。</p><textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} maxLength={1200} placeholder="例：メダカを飼育中。最近、餌を食べる量が少し減った気がする。"/><div className="chat-memory-footer"><small>{memoryDraft.length}/1200文字 · この水槽だけに保存</small><Button variant="primary" onClick={() => onMemorySave(tank.id, memoryDraft.trim())}>メモを保存</Button></div></details>}
         <div className="chat-messages">
-          {!messages.length && <div className="chat-message assistant"><span className="chat-avatar">✳</span><div><b>AQUMA Guide <small>DEMO</small></b><p>こんにちは。{tank?.name ?? "水槽"}の記録をもとに、変化の確認をお手伝いします。気になることを聞いてください。</p></div></div>}
-          {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <span className="chat-avatar">✳</span>}<div>{message.role === "assistant" && <b>AQUMA Guide <small>DEMO</small></b>}<p>{message.text}</p><time>{dateTime(message.createdAt)}</time></div></div>)}
+          {!messages.length && <div className="chat-message assistant"><span className="chat-avatar">✳</span><div><b>AQUMA Guide <small>LOCAL AI</small></b><p>こんにちは。{tank?.name ?? "水槽"}の記録をもとに、変化の確認をお手伝いします。気になることを聞いてください。</p></div></div>}
+          {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <span className="chat-avatar">✳</span>}<div>{message.role === "assistant" && <b>AQUMA Guide <small>LOCAL AI</small></b>}<p>{message.text}</p><time>{dateTime(message.createdAt)}</time></div></div>)}
         </div>
         {messages.length === 0 && <div className="prompt-suggestions">{ideas.map((idea) => <button key={idea} onClick={() => onSend(idea)}>{idea} <span>↗</span></button>)}</div>}
         <form className="chat-input" onSubmit={submit}><input value={input} onChange={(e) => setInput(e.target.value)} placeholder={tank ? "水槽について相談してみましょう" : "先に水槽を登録してください"} aria-label="相談内容"/><button type="submit" disabled={!input.trim() || !tank} aria-label="送信">↑</button></form>
