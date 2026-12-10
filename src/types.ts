@@ -1,10 +1,11 @@
-export type ScreenId = "F-1" | "F-2" | "F-3" | "F-4" | "F-5" | "F-6" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-15" | "F-16";
+export type ScreenId = "F-1" | "F-6" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-15" | "F-16";
 
 export type RecordKind = "water" | "care" | "feeding" | "observation" | "measurement" | "note";
 
 export interface Tank {
   id: string;
   name: string;
+  nameReading?: string;
   style: "forest" | "river" | "ocean";
   size: string;
   lengthCm?: string;
@@ -13,10 +14,26 @@ export interface Tank {
   volume: number;
   startedAt: string;
   livestock: string;
+  livestockItems?: Array<{ id: string; name: string }>;
   plants: string;
   equipment: string;
+  otherEquipmentItems?: Array<{ id: string; name: string; details: string }>;
   filterType?: string;
+  filterPresent?: boolean;
+  filterDetails?: string;
+  heaterPresent?: boolean;
+  heaterDetails?: string;
+  airPumpPresent?: boolean;
+  airPumpDetails?: string;
+  lightingPresent?: boolean;
+  lightingDetails?: string;
+  thermometerPresent?: boolean;
+  thermometerDetails?: string;
+  bacteriaProductsPresent?: boolean;
   bacteriaProducts?: string;
+  chlorineRemoverPresent?: boolean;
+  chlorineRemoverProduct?: string;
+  waterConditionerPresent?: boolean;
   waterConditionerProducts?: string;
   description: string;
   photo?: string;
@@ -45,8 +62,6 @@ export interface AquariumRecord {
 export interface UserProfile {
   name: string;
   email: string;
-  level: number;
-  xp: number;
   createdAt: string;
 }
 

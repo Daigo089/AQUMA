@@ -2,9 +2,6 @@ import { createInitialData } from "./data";
 import type { AppData, ChatMessage } from "./types";
 
 const DATA_KEY = "aquma-app-data-v1";
-const SESSION_KEY = "aquma-demo-session-v1";
-const INTRO_KEY = "aquma-intro-seen-v1";
-const SPLASH_KEY = "aquma-splash-seen-v1";
 const CHAT_HISTORY_KEY = "aquma-chat-history-v1";
 const CHAT_MEMORY_KEY = "aquma-chat-memory-v1";
 
@@ -43,7 +40,17 @@ export function loadData(): AppData {
     const raw = localStorage.getItem(DATA_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AppData;
-      if (parsed.version === 1 && Array.isArray(parsed.tanks) && Array.isArray(parsed.records) && parsed.user) return parsed;
+      if (parsed.version === 1 && Array.isArray(parsed.tanks) && Array.isArray(parsed.records) && parsed.user) {
+        const { level: _level, xp: _xp, ...user } = parsed.user as AppData["user"] & { level?: number; xp?: number };
+        const records = parsed.records.map((record) => {
+          const { xpAwarded: _xpAwarded, ...savedRecord } = record as AppData["records"][number] & { xpAwarded?: number };
+          return savedRecord;
+        });
+        const { xpAwards: _xpAwards, ...data } = parsed as AppData & { xpAwards?: unknown };
+        const cleanData = { ...data, user, records };
+        saveData(cleanData);
+        return cleanData;
+      }
     }
   } catch (error) {
     console.warn("AQUMA local data could not be read", error);
@@ -60,12 +67,3 @@ export function saveData(data: AppData): void {
     console.error("AQUMA local data could not be saved", error);
   }
 }
-
-export const isLoggedIn = () => localStorage.getItem(SESSION_KEY) === "demo";
-export const signIn = () => localStorage.setItem(SESSION_KEY, "demo");
-export const signOut = () => localStorage.removeItem(SESSION_KEY);
-export const hasSeenIntro = () => localStorage.getItem(INTRO_KEY) === "yes";
-export const markIntroSeen = () => localStorage.setItem(INTRO_KEY, "yes");
-export const hasSeenSplash = () => localStorage.getItem(SPLASH_KEY) === "yes";
-export const markSplashSeen = () => localStorage.setItem(SPLASH_KEY, "yes");
-

@@ -21,7 +21,7 @@ const tanks: Tank[] = [
     description: "流木にモスを巻き、渓流の水辺をイメージ。", createdAt: day(63),
   },
   {
-    id: "tank-betta", name: "蒼のベタ水槽", style: "ocean", size: "25 × 20 × 25 cm", volume: 10,
+    id: "tank-betta", name: "蒼のベタ水槽", nameReading: "あおのべたすいそう", style: "ocean", size: "25 × 20 × 25 cm", volume: 10,
     startedAt: "2026-01-18", livestock: "ベタ・ハーフムーン 1匹", plants: "アマゾンフロッグピット、アヌビアス・プチ",
     equipment: "スポンジフィルター、小型ヒーター 25W", description: "ベタのヒレが映える、落ち着いた青の小型水槽。", createdAt: day(42),
   },
@@ -59,7 +59,7 @@ export function createSampleData(): AppData {
   const records = tanks.flatMap((tank) => [...readings.map((row, index) => sampleRecord(tank, index, row)), ...sampleActions(tank)]);
   return {
     version: 1,
-    user: { name: "Yuki", email: "yuki@example.com", level: 4, xp: 245, createdAt: day(112) },
+    user: { name: "Yuki", email: "yuki@example.com", createdAt: day(112) },
     tanks,
     records,
   };
@@ -68,7 +68,7 @@ export function createSampleData(): AppData {
 export function createInitialData(): AppData {
   return {
     version: 1,
-    user: { name: "Yuki", email: "yuki@example.com", level: 1, xp: 0, createdAt: new Date().toISOString() },
+    user: { name: "Yuki", email: "yuki@example.com", createdAt: new Date().toISOString() },
     tanks: [],
     records: [],
   };

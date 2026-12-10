@@ -1,33 +1,36 @@
-import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createSampleData, kindLabels } from "./data";
-import { hasSeenIntro, hasSeenSplash, isLoggedIn, loadChatHistory, loadChatMemories, loadData, markIntroSeen, markSplashSeen, saveChatHistory, saveChatMemories, saveData, signIn, signOut } from "./storage";
+import { loadChatHistory, loadChatMemories, loadData, saveChatHistory, saveChatMemories, saveData } from "./storage";
 import type { AppData, AquariumRecord, ChatMessage, RecordKind, ScreenId, Tank } from "./types";
+import { createRecordsExcel, createRecordsWord } from "./recordExport";
 import logoImage from "../AQUMALOGO.png";
 
+const tankNameCollator = new Intl.Collator("ja", { sensitivity: "base" });
+
 const screenNames: Record<ScreenId, string> = {
-  "F-1": "起動画面", "F-2": "初回紹介画面", "F-3": "ログイン画面", "F-4": "新規登録画面", "F-5": "パスワード再設定画面",
+  "F-1": "起動画面",
   "F-6": "水槽一覧画面", "F-7": "水槽登録・編集画面", "F-8": "水槽ホーム画面", "F-9": "記録一覧画面", "F-10": "記録追加・編集画面",
   "F-11": "記録詳細画面", "F-12": "AIチャット画面", "F-13": "データグラフ画面", "F-14": "AI分析結果・対応記録画面", "F-15": "設定画面", "F-16": "アカウント情報画面",
 };
 
 const navItems: Array<{ screen: ScreenId; label: string; icon: string }> = [
   { screen: "F-6", label: "水槽", icon: "◫" }, { screen: "F-9", label: "記録", icon: "≋" },
-  { screen: "F-13", label: "水質", icon: "⌁" }, { screen: "F-12", label: "相談", icon: "✳" },
+  { screen: "F-13", label: "水質", icon: "⌁" }, { screen: "F-16", label: "アカウント", icon: "◉" },
 ];
 
-const todayKey = () => new Date().toLocaleDateString("sv-SE");
 const shortDate = (value: string) => new Date(value).toLocaleDateString("ja-JP", { month: "short", day: "numeric" });
 const dateTime = (value: string) => new Date(value).toLocaleString("ja-JP", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const exportDate = () => new Date().toLocaleDateString("sv-SE");
-function downloadFile(content: string, type: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
+function downloadFile(file: Blob, filename: string) {
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
+  document.body.appendChild(link);
   link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char); }
 function recordExportRows(records: AquariumRecord[], tanks: Tank[]) {
   const tankNames = new Map(tanks.map((tank) => [tank.id, tank.name]));
   return records.map((record) => [
@@ -36,21 +39,6 @@ function recordExportRows(records: AquariumRecord[], tanks: Tank[]) {
     record.ammonia == null ? "" : `${record.ammonia} mg/L`, record.nitrite == null ? "" : `${record.nitrite} mg/L`,
     record.nitrate == null ? "" : `${record.nitrate} mg/L`, record.mood ?? "",
   ]);
-}
-function downloadRecordsCsv(records: AquariumRecord[], tanks: Tank[]) {
-  const headers = ["日時", "水槽", "種類", "タイトル", "メモ", "水温", "pH", "アンモニア", "亜硝酸", "硝酸塩", "生体の様子"];
-  const csvCell = (value: string) => {
-    const safe = /^[=+@\-\t\r]/.test(value) ? `'${value}` : value;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
-  const csv = [headers, ...recordExportRows(records, tanks)].map((row) => row.map(csvCell).join(",")).join("\r\n");
-  downloadFile(`\uFEFF${csv}`, "text/csv;charset=utf-8", `AQUMA記録_${exportDate()}.csv`);
-}
-function downloadRecordsWord(records: AquariumRecord[], tanks: Tank[]) {
-  const headers = ["日時", "水槽", "種類", "タイトル", "メモ", "水温", "pH", "アンモニア", "亜硝酸", "硝酸塩", "生体の様子"];
-  const rows = recordExportRows(records, tanks).map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
-  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>AQUMA 水槽記録</title><style>body{font-family:Arial,'Yu Gothic',sans-serif;color:#18313a}h1{font-size:22px}p{color:#52686e}table{border-collapse:collapse;width:100%;font-size:10pt}th,td{border:1px solid #9baeb0;padding:6px;text-align:left;vertical-align:top}th{background:#e4f1ed}td{white-space:pre-wrap}</style></head><body><h1>AQUMA 水槽記録</h1><p>出力日：${escapeHtml(exportDate())} ／ ${records.length}件</p><table><thead><tr>${headers.map((cell) => `<th>${escapeHtml(cell)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
-  downloadFile(html, "application/msword;charset=utf-8", `AQUMA記録_${exportDate()}.doc`);
 }
 const dateInput = (value?: string) => {
   const date = value ? new Date(value) : new Date();
@@ -77,20 +65,6 @@ async function imageToData(file: File): Promise<string> {
   } finally { URL.revokeObjectURL(source); }
 }
 
-async function imageForAnalysis(dataUrl: string): Promise<string> {
-  const image = new Image();
-  image.src = dataUrl;
-  await image.decode();
-  const scale = Math.min(1, 896 / Math.max(image.naturalWidth, image.naturalHeight));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("写真を解析用に準備できませんでした。");
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", .68);
-}
-
 function Icon({ children }: { children: ReactNode }) { return <span className="icon" aria-hidden="true">{children}</span>; }
 function Brand({ compact = false }: { compact?: boolean }) { return <span className={`brand ${compact ? "brand-compact" : ""}`}><span className="brand-image" style={{ backgroundImage: `url(${logoImage})` }} aria-hidden="true"/><b>AQUMA</b></span>; }
 function Button({ children, variant = "secondary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
@@ -100,12 +74,12 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow: string;
   return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action}</div>;
 }
 function TankArt({ tank, className = "" }: { tank: Tank; className?: string }) {
-  return <div className={`tank-art art-${tank.style} ${tank.photo ? "has-photo" : ""} ${className}`} style={tank.photo ? { backgroundImage: `linear-gradient(180deg,rgba(4,21,30,.02) 20%,rgba(3,18,27,.82) 100%),url(${tank.photo})` } : undefined} aria-label={`${tank.name}の水槽写真エリア`} role="img"><span className="art-glow"/><span className="art-plant plant-one"/><span className="art-plant plant-two"/><span className="art-fish"/><span className="art-caption">{tank.photo ? "" : "AQUARIUM PHOTO"}</span></div>;
+  return <div className={`tank-art art-${tank.style} ${tank.photo ? "has-photo" : ""} ${className}`} style={tank.photo ? { backgroundImage: `url(${tank.photo})`, backgroundSize: "cover", backgroundPosition: "center center", backgroundRepeat: "no-repeat" } : undefined} aria-label={`${tank.name}の水槽写真エリア`} role="img"><span className="art-glow"/><span className="art-plant plant-one"/><span className="art-plant plant-two"/><span className="art-fish"/><span className="art-caption">{tank.photo ? "" : "AQUARIUM PHOTO"}</span></div>;
 }
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData());
-  const [screen, setScreen] = useState<ScreenId>(() => hasSeenSplash() ? isLoggedIn() ? "F-6" : hasSeenIntro() ? "F-3" : "F-2" : "F-1");
+  const [screen, setScreen] = useState<ScreenId>("F-1");
   const [history, setHistory] = useState<ScreenId[]>([]);
   const [tankId, setTankId] = useState(data.tanks[0]?.id ?? "");
   const [recordId, setRecordId] = useState("");
@@ -120,11 +94,10 @@ export default function App() {
   const [filterKind, setFilterKind] = useState<RecordKind | "all">("all");
   const [filterTankId, setFilterTankId] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
-  const [missionClaims, setMissionClaims] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem("aquma-missions-v1") || "[]") as string[]; } catch { return []; }
-  });
 
-  useEffect(() => saveData(data), [data]);
+  useEffect(() => {
+    saveData(data);
+  }, [data]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2800);
@@ -140,9 +113,12 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [screen, data.tanks.length]);
 
+  const sortedTanks = useMemo(() => [...data.tanks].sort((a, b) =>
+    tankNameCollator.compare(a.nameReading?.trim() || a.name, b.nameReading?.trim() || b.name)
+    || tankNameCollator.compare(a.name, b.name)
+  ), [data.tanks]);
   const tank = data.tanks.find((item) => item.id === tankId) ?? data.tanks[0];
   const records = useMemo(() => data.records.filter((item) => item.tankId === tank?.id && !item.archived).sort((a, b) => b.date.localeCompare(a.date)), [data.records, tank?.id]);
-  const latestMeasurement = records.find((item) => item.kind === "measurement");
   const allRecords = useMemo(() => [...data.records].filter((record) => !record.archived).sort((a, b) => b.date.localeCompare(a.date)), [data.records]);
 
   function navigate(next: ScreenId, replace = false) {
@@ -162,8 +138,12 @@ export default function App() {
   function startRecordForm(id = "", kind: RecordKind = "observation") { setEditRecordId(id); setNewRecordKind(kind); navigate("F-10"); }
   function viewRecord(id: string) { setRecordId(id); navigate("F-11"); }
   function addRecord(record: AquariumRecord) {
-    patchData((current) => ({ ...current, records: [record, ...current.records], user: { ...current.user, xp: current.user.xp + 10, level: Math.floor((current.user.xp + 10) / 100) + 1 } }));
-    notify("記録を保存しました · EXP +10");
+    patchData((current) => ({ ...current, records: [record, ...current.records] }));
+    notify("記録を保存しました");
+  }
+  function addQuickRecord(tankId: string, kind: RecordKind, detail = "") {
+    const timestamp = new Date().toISOString();
+    addRecord({ id: uid("record"), tankId, kind, title: kindLabels[kind], detail, date: timestamp, createdAt: timestamp, updatedAt: timestamp });
   }
   function updateRecord(record: AquariumRecord) {
     patchData((current) => ({ ...current, records: current.records.map((item) => item.id === record.id ? { ...record, updatedAt: new Date().toISOString() } : item) }));
@@ -190,24 +170,11 @@ export default function App() {
     notify("水槽を削除しました");
     navigate("F-6");
   }
-  function completeMission(key: string, points: number) {
-    const claimKey = `${todayKey()}-${key}`;
-    if (missionClaims.includes(claimKey)) return;
-    const next = [...missionClaims, claimKey];
-    setMissionClaims(next);
-    localStorage.setItem("aquma-missions-v1", JSON.stringify(next));
-    patchData((current) => ({ ...current, user: { ...current.user, xp: current.user.xp + points, level: Math.floor((current.user.xp + points) / 100) + 1 } }));
-    notify(`ミッション達成 · EXP +${points}`);
-  }
-  function login(name?: string, email?: string) {
-    signIn();
-    if (name || email) patchData((current) => ({ ...current, user: { ...current.user, name: name || current.user.name, email: email || current.user.email } }));
-    markIntroSeen();
-    setHistory([]);
-    setScreen("F-6");
-  }
-  function logout() { signOut(); setScreen("F-3"); setHistory([]); notify("ログアウトしました"); }
   async function sendChat(text: string) {
+    if (!import.meta.env.DEV) {
+      notify("AI相談にはOllamaに接続した開発サーバーが必要です。");
+      return;
+    }
     const currentTankId = tank?.id ?? "";
     const userMessage: ChatMessage = { id: uid("chat"), role: "user", text, createdAt: new Date().toISOString() };
     const pendingHistory = { ...chatHistory, [currentTankId]: [...(chatHistory[currentTankId] ?? []), userMessage] };
@@ -216,13 +183,17 @@ export default function App() {
     try {
       const result = await fetch("/api/ai/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, context: JSON.stringify({ tank, records: records.slice(0, 30), memory: chatMemories[currentTankId] ?? "" }) }) });
       const payload = await result.json() as { text?: string; error?: string };
-      if (!result.ok || !payload.text) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
+      if (!result.ok || !payload.text) {
+        console.warn("AQUMA chat API returned an error", { status: result.status, details: payload.error });
+        throw new Error("AI相談の応答を受け取れませんでした。");
+      }
       const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: payload.text, createdAt: new Date().toISOString() };
       const nextHistory = { ...pendingHistory, [currentTankId]: [...pendingHistory[currentTankId], assistantMessage] };
       setChatHistory(nextHistory);
       if (!saveChatHistory(nextHistory)) notify("会話を保存できませんでした。ブラウザーの空き容量を確認してください。");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "AIに接続できません。起動状態を確認してください。");
+      console.warn("AQUMA chat request failed", error);
+      notify("AI相談を利用できませんでした。時間をおいてもう一度お試しください。");
     }
   }
   function saveTankMemory(id: string, note: string) {
@@ -238,32 +209,31 @@ export default function App() {
     else notify("この水槽の会話履歴を削除しました");
   }
 
-  if (screen === "F-1") return <Splash onContinue={() => { markSplashSeen(); setScreen(isLoggedIn() ? "F-6" : hasSeenIntro() ? "F-3" : "F-2"); }} />;
-  if (screen === "F-2") return <Intro onLogin={() => { markIntroSeen(); navigate("F-3"); }} onRegister={() => { markIntroSeen(); navigate("F-4"); }} />;
-  if (["F-3", "F-4", "F-5"].includes(screen)) return <Auth screen={screen} onNavigate={navigate} onLogin={login} onBack={() => back("F-3")} notify={notify} />;
+  if (screen === "F-1") return <Splash onContinue={() => navigate("F-6", true)} />;
 
   const activeNav: ScreenId = ["F-8", "F-7"].includes(screen) ? "F-6" : ["F-10", "F-11"].includes(screen) ? "F-9" : screen;
   const pageTitle = screen === "F-6" ? "水槽一覧" : screen === "F-7" ? editTankId ? "水槽を編集" : "水槽を登録" : screen === "F-8" ? tank?.name ?? "水槽ホーム" : screen === "F-9" ? "記録" : screen === "F-10" ? editRecordId ? "記録を編集" : "新しい記録" : screen === "F-11" ? "記録の詳細" : screen === "F-12" ? "AI相談" : screen === "F-13" ? "データを見る" : screen === "F-14" ? "分析と気づき" : screen === "F-15" ? "設定" : "アカウント";
 
-  return <div className="app-frame">
-    <aside className="sidebar"><Brand/><div className="side-section-label">AQUARIUM</div><nav className="side-nav" aria-label="メインナビゲーション">
-      {navItems.map((item) => <button key={item.screen} className={`side-link ${activeNav === item.screen ? "is-active" : ""}`} onClick={() => navigate(item.screen)}><Icon>{item.icon}</Icon>{item.label}{item.screen === "F-6" && <span className="nav-count">{data.tanks.length}</span>}</button>)}
-    </nav><div className="side-progress"><div className="progress-head"><span>KEEP EXPLORING</span><span>LV.{data.user.level}</span></div><div className="xp-track"><i style={{ width: `${data.user.xp % 100}%` }}/></div><small>{data.user.xp % 100} / 100 EXP</small></div><button className="profile-button" onClick={() => navigate("F-16")}><span className="avatar">{data.user.name.slice(0, 1).toUpperCase()}</span><span><b>{data.user.name}</b><small>Aquarium keeper</small></span><span className="more">···</span></button></aside>
-    <div className="workspace"><header className="topbar"><div className="mobile-brand"><Brand compact/></div><div className="breadcrumbs"><span>AQUMA</span><i>/</i><strong>{pageTitle}</strong></div><div className="top-actions"><span className="saved-indicator"><i/> ローカルに保存</span><button className="icon-button" aria-label="設定" onClick={() => navigate("F-15")}>⚙</button><button className="avatar top-avatar" onClick={() => navigate("F-16")} aria-label="アカウント">{data.user.name.slice(0, 1).toUpperCase()}</button></div></header>
-      <main className="main-content" key={screen}>
-        {screen === "F-6" && <TankCollection tanks={data.tanks} index={collectionIndex} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onMissions={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data} onMission={completeMission} claims={missionClaims}/>}
+  return <div className={`app-frame ${screen === "F-10" && !editRecordId ? "is-quick-record" : ""}`}>
+    <aside className="sidebar"><Brand/><div className="tank-sidebar-heading"><span>水槽一覧</span><small>{data.tanks.length}件</small></div><nav className="tank-sidebar-list" aria-label="水槽一覧">
+      {sortedTanks.map((item) => <button key={item.id} className={`tank-sidebar-item ${tank?.id === item.id && screen !== "F-6" ? "is-selected" : ""}`} onClick={() => openTank(item.id)} aria-current={tank?.id === item.id && screen !== "F-6" ? "page" : undefined}><span className={`tank-sidebar-thumb tiny-tank tiny-${item.style}`}/><span className="tank-sidebar-copy"><b>{item.name}</b><small>{item.volume ? `約${item.volume} L` : "水槽情報を見る"}</small></span><i aria-hidden="true">›</i></button>)}
+      {!data.tanks.length && <p className="tank-sidebar-empty">登録した水槽がここに表示されます。</p>}
+    </nav><button className="tank-sidebar-add" onClick={() => startTankForm()}>＋ 水槽を追加</button></aside>
+    <div className="workspace"><header className="topbar"><div className="mobile-brand"><Brand compact/></div><div className="breadcrumbs"><span>AQUMA</span><i>/</i><strong>{pageTitle}</strong></div><div className="top-actions"><button className="icon-button" aria-label="設定" onClick={() => navigate("F-15")}>⚙</button><button className="avatar top-avatar" onClick={() => navigate("F-16")} aria-label="アカウント">{data.user.name.slice(0, 1).toUpperCase()}</button></div></header>
+      <main className={`main-content ${screen === "F-6" ? "tank-collection-screen" : ""} ${screen === "F-8" ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""}`} key={screen}>
+        {screen === "F-6" && <TankCollection tanks={sortedTanks} index={collectionIndex % Math.max(sortedTanks.length, 1)} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onInsights={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data}/>}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back("F-6")} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
-        {screen === "F-8" && tank && <TankHome tank={tank} records={records} latest={latestMeasurement} onAdd={() => startRecordForm()} onRecords={() => navigate("F-9")} onChart={() => navigate("F-13")} onAI={() => navigate("F-12")} onEdit={() => startTankForm(tank.id)} onMission={() => startRecordForm()} claims={missionClaims}/>}
+        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onChart={() => navigate("F-13")} onEdit={() => startTankForm(tank.id)}/>}
         {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={(id) => setTankId(id)}/>}
-        {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) updateRecord(record); else addRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); }} onCancel={() => back("F-9")}/>}
+        {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else addRecord(record); }} onCancel={() => back("F-9")}/>}
         {screen === "F-11" && <RecordDetail record={data.records.find((item) => item.id === recordId)} tank={data.tanks.find((item) => item.id === data.records.find((entry) => entry.id === recordId)?.tankId)} onBack={() => back("F-9")} onEdit={() => startRecordForm(recordId)} onDelete={() => deleteRecord(recordId)}/>}
         {screen === "F-12" && <AIChat tank={tank} records={records} messages={chatHistory[tank?.id ?? ""] ?? []} memory={chatMemories[tank?.id ?? ""] ?? ""} onSend={sendChat} onMemorySave={saveTankMemory} onClearHistory={clearTankChat} onTankChange={setTankId} tanks={data.tanks}/>}
         {screen === "F-13" && <DataCharts tanks={data.tanks} tank={tank} records={records} onTankChange={setTankId} range={chartRange} setRange={setChartRange} onAdd={() => startRecordForm("", "measurement")}/>}
-        {screen === "F-14" && <Insights tank={tank} records={records} data={data} claims={missionClaims} onMission={completeMission} onAddRecord={() => startRecordForm()}/>}
-        {screen === "F-15" && <Settings onAccount={() => navigate("F-16")} onLogout={logout} onReset={() => { if (window.confirm("サンプルデータを読み込みますか？現在の水槽と記録は置き換わります。")) { const fresh = createSampleData(); setData(fresh); notify("サンプルデータを読み込みました"); } }} />}
-        {screen === "F-16" && <Account profile={data.user} onSave={(name, email) => { patchData((current) => ({ ...current, user: { ...current.user, name, email } })); notify("アカウント情報を保存しました"); }} onLogout={logout} onTitle={() => setScreen("F-1")}/>}
+        {screen === "F-14" && <Insights tank={tank} records={records} onAddRecord={() => startRecordForm()}/>}
+        {screen === "F-15" && <Settings onAccount={() => navigate("F-16")} onReset={() => { if (window.confirm("サンプルデータを読み込みますか？現在の水槽と記録は置き換わります。")) { const fresh = createSampleData(); setData(fresh); notify("サンプルデータを読み込みました"); } }} />}
+        {screen === "F-16" && <Account profile={data.user} onSave={(name, email) => { patchData((current) => ({ ...current, user: { ...current.user, name, email } })); notify("アカウント情報を保存しました"); }} onTitle={() => { setHistory([]); setScreen("F-1"); }}/>}
       </main>
-      <MobileNav active={activeNav} onNavigate={navigate}/>
+      {!(screen === "F-10" && !editRecordId) && <MobileNav active={activeNav} onNavigate={navigate}/>}
       <div className={`toast ${toast ? "toast-visible" : ""}`} role="status" aria-live="polite">{toast}</div>
       <span className="screen-id" aria-label="画面ID">{screen} · {screenNames[screen]}</span>
     </div>
@@ -278,59 +248,51 @@ function Splash({ onContinue }: { onContinue: () => void }) {
   </button>;
 }
 
-function Intro({ onLogin, onRegister }: { onLogin: () => void; onRegister: () => void }) {
-  return <div className="auth-screen intro-screen"><div className="intro-orb orb-one"/><div className="intro-orb orb-two"/><div className="intro-copy"><Brand/><p className="eyebrow">AQUARIUM, UNDERSTOOD</p><h1>水槽の記録から、<br/><em>変化の理由</em>を見つける。</h1><p className="auth-subtitle">日々の観察を、次の発見へ。水槽の変化を記録して、あなたのアクアリウムをもっと深く知る。</p><div className="intro-points"><span><i>01</i> 水槽ごとに記録を整理</span><span><i>02</i> 数値の変化をグラフで確認</span><span><i>03</i> 続けるほど広がるコレクション</span></div><div className="auth-actions"><Button variant="primary" onClick={onLogin}>デモでログイン <span>→</span></Button><button className="text-button" onClick={onRegister}>アカウントを作成</button></div></div><div className="intro-visual"><TankArt tank={{ id: "intro", name: "Water", style: "forest", size: "", volume: 0, startedAt: "", livestock: "", plants: "", equipment: "", description: "", createdAt: "" }}/><div className="visual-note"><span>OBSERVE · RECORD · DISCOVER</span><b>Every drop tells a story.</b></div></div></div>;
-}
-
-function Auth({ screen, onNavigate, onLogin, onBack, notify }: { screen: ScreenId; onNavigate: (s: ScreenId) => void; onLogin: (name?: string, email?: string) => void; onBack: () => void; notify: (s: string) => void }) {
-  const mode = screen === "F-4" ? "register" : screen === "F-5" ? "reset" : "login";
-  const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [error, setError] = useState("");
-  function submit(event: FormEvent) {
-    event.preventDefault(); setError("");
-    if (!email.includes("@")) { setError("メールアドレスを確認してください。"); return; }
-    if (mode === "reset") { notify("デモ環境のため、再設定メールは送信されません。入力内容を確認しました。"); onNavigate("F-3"); return; }
-    if (mode === "register" && name.trim().length < 1) { setError("お名前を入力してください。"); return; }
-    if (password.length < 4) { setError("パスワードは4文字以上で入力してください。"); return; }
-    onLogin(name.trim() || undefined, email.trim());
-  }
-  return <div className="auth-screen"><button className="back-link" onClick={onBack}>← <span>戻る</span></button><div className="auth-card"><Brand/><p className="eyebrow">{mode === "login" ? "WELCOME BACK" : mode === "register" ? "START YOUR JOURNEY" : "ACCOUNT RECOVERY"}</p><h1>{mode === "login" ? "おかえりなさい" : mode === "register" ? "水槽の記録をはじめる" : "パスワードを再設定"}</h1><p className="auth-subtitle">{mode === "login" ? "あなたの水槽が、今日の記録を待っています。" : mode === "register" ? "アカウントを作成して、水槽の変化を残しましょう。" : "登録したメールアドレスを入力してください。"}</p><form className="form-stack" onSubmit={submit}>
-    {mode === "register" && <label>お名前<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Yuki" autoComplete="name" required/></label>}
-    <label>メールアドレス<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required/></label>
-    {mode !== "reset" && <label>パスワード<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="4文字以上" autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={4}/></label>}
-    {error && <p className="form-error" role="alert">{error}</p>}
-    {mode === "login" && <button type="button" className="text-button align-right" onClick={() => onNavigate("F-5")}>パスワードを忘れた方</button>}
-    <Button variant="primary" type="submit">{mode === "login" ? "ログイン" : mode === "register" ? "アカウントを作成" : "再設定方法を確認"} <span>→</span></Button>
-  </form><div className="demo-note"><i>i</i><span>デモログイン：メールアドレスと4文字以上の任意のパスワードで入れます。認証情報は外部に送信されません。</span></div>
-    {mode === "login" && <button className="text-button auth-switch" onClick={() => onNavigate("F-4")}>初めての方はこちら <b>→</b></button>}
-    {mode === "register" && <button className="text-button auth-switch" onClick={() => onNavigate("F-3")}>すでにアカウントをお持ちの方</button>}
-  </div></div>;
-}
-
 function MobileNav({ active, onNavigate }: { active: ScreenId; onNavigate: (screen: ScreenId) => void }) {
   return <nav className="mobile-nav" aria-label="メインナビゲーション">{navItems.map((item) => <button key={item.screen} className={active === item.screen ? "is-active" : ""} onClick={() => onNavigate(item.screen)}><Icon>{item.icon}</Icon><span>{item.label}</span></button>)}</nav>;
 }
 
-function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onMissions, onAI, data, onMission, claims }: { tanks: Tank[]; index: number; setIndex: (fn: (i: number) => number) => void; onOpen: (id: string) => void; onAdd: () => void; onCharts: () => void; onMissions: () => void; onAI: () => void; data: AppData; onMission: (key: string, xp: number) => void; claims: string[] }) {
+function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onInsights, onAI, data }: { tanks: Tank[]; index: number; setIndex: (fn: (i: number) => number) => void; onOpen: (id: string) => void; onAdd: () => void; onCharts: () => void; onInsights: () => void; onAI: () => void; data: AppData }) {
+  const swipeStart = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const suppressCardClick = useRef(false);
   const current = tanks[index] ?? tanks[0];
   const welcomeDate = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(new Date()).toUpperCase();
-  const daily = data.records.filter((item) => new Date(item.date).toLocaleDateString("sv-SE") === todayKey());
-  const missionDone = daily.some((item) => item.kind === "measurement");
-  const claimKey = `${todayKey()}-daily-measurement`;
   const latestMeasurement = current ? data.records.filter((item) => item.tankId === current.id && item.kind === "measurement" && !item.archived).sort((a, b) => b.date.localeCompare(a.date))[0] : undefined;
-  const slide = (delta: number) => setIndex((i) => (i + delta + tanks.length) % Math.max(tanks.length, 1));
+  function startPhotoSwipe(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressCardClick.current = false;
+    swipeStart.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function endPhotoSwipe(event: ReactPointerEvent<HTMLButtonElement>) {
+    const start = swipeStart.current;
+    if (start?.pointerId !== event.pointerId) return;
+    swipeStart.current = null;
+    const deltaX = event.clientX - start.x;
+    const deltaY = event.clientY - start.y;
+    if (Math.abs(deltaX) < 35 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+    suppressCardClick.current = true;
+    if (tanks.length > 1) {
+      setIndex((i) => (i + (deltaX < 0 ? 1 : -1) + tanks.length) % tanks.length);
+    }
+  }
   if (!tanks.length) return <>
-    <div className="welcome-row beginner-welcome"><div><p className="eyebrow">はじめての方へ</p><h1>まずは水槽を登録しましょう。</h1><p className="page-description">むずかしい設定はいりません。分かることだけ入力すれば、あとから追加できます。</p></div></div>
-    <section className="beginner-start surface-panel"><div className="beginner-start-icon">1</div><div className="beginner-start-copy"><p className="eyebrow">STEP 1 · まずはここから</p><h2>水槽に名前をつける</h2><p>「リビングの水槽」など、自分が分かる名前だけで始められます。サイズや魚の種類は後で登録できます。</p><Button variant="primary" onClick={onAdd}>水槽を登録する <span>→</span></Button></div><div className="beginner-next-steps"><div><b>2</b><span><strong>今日の様子を記録</strong><small>魚の元気さや気づきをメモ</small></span></div><div><b>3</b><span><strong>水質の数値を記録</strong><small>測定したときだけで大丈夫</small></span></div></div></section>
+    <div className="welcome-row beginner-welcome"><div><p className="eyebrow">はじめての方へ</p><h1>まずは水槽を登録しましょう。</h1><p className="page-description">水槽名・寸法・飼育している魚や生き物を入力してください。水量は寸法から概算します。</p></div></div>
+    <section className="beginner-start surface-panel"><div className="beginner-start-icon">1</div><div className="beginner-start-copy"><p className="eyebrow">STEP 1 · まずはここから</p><h2>水槽に名前と寸法を登録</h2><p>「リビングの水槽」などの名前と、幅・奥行き・高さを入力します。水量は自動で概算します。</p><Button variant="primary" onClick={onAdd}>水槽を登録する <span>→</span></Button></div><div className="beginner-next-steps"><div><b>2</b><span><strong>今日の様子を記録</strong><small>魚の元気さや気づきをメモ</small></span></div><div><b>3</b><span><strong>水質の数値を記録</strong><small>測定したときだけで大丈夫</small></span></div></div></section>
     <p className="beginner-reassurance">毎日すべてを記録する必要はありません。まずは水槽を眺めて、気づいたことを残すところから始めましょう。</p>
   </>;
   return <>
-    <div className="welcome-row"><div><p className="eyebrow">{welcomeDate} <span className="eyebrow-rule"/> YOUR AQUARIUM JOURNAL</p><h1>おかえりなさい、{data.user.name}<span className="aqua-period">。</span></h1><p className="page-description">水槽を、もっと深く。今日の変化を記録してみましょう。</p></div><Button variant="primary" onClick={onAdd}>＋ 水槽を追加</Button></div>
-    <div className="dashboard-grid"><section className="collection-column"><div className="collection-heading"><div><p className="eyebrow">YOUR COLLECTION <span>· {tanks.length} TANKS</span></p><h2>水槽一覧</h2></div><div className="carousel-control"><span><b>{String(index + 1).padStart(2, "0")}</b> / {String(tanks.length).padStart(2, "0")}</span><button aria-label="前の水槽" onClick={() => slide(-1)}>←</button><button aria-label="次の水槽" onClick={() => slide(1)}>→</button></div></div>
-      <div className="featured-tank" key={current.id}><button className="featured-art-button" onClick={() => onOpen(current.id)} aria-label={`${current.name}を開く`}><TankArt tank={current}/><span className="art-label"><i/> 水槽</span><span className="photo-hint">クリックして水槽を開く ↗</span></button><div className="featured-copy"><div className="feature-topline"><span>{current.style === "forest" ? "水草レイアウト" : current.style === "river" ? "渓流・自然" : "ブルー・海水風"}</span><button className="icon-button" onClick={onAdd} aria-label="水槽を追加">＋</button></div><button className="tank-title-button" onClick={() => onOpen(current.id)}><h3>{current.name}</h3><span>↗</span></button><p className="tank-subtitle">{current.size || "サイズ未登録"}{current.volume ? <> <i/> {current.volume} L</> : null}</p><div className="feature-metrics"><Metric label="水温" value={latestMeasurement?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latestMeasurement?.ph?.toFixed(1) ?? "—"}/><Metric label="硝酸塩" value={latestMeasurement?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><div className="feature-foot"><span>{latestMeasurement ? `最終測定：${shortDate(latestMeasurement.date)}` : "測定値はまだありません"}</span><button onClick={() => onOpen(current.id)}>水槽を開く <b>→</b></button></div></div></div>
-      <div className="tank-selector-row"><div className="tank-selector">{tanks.map((item, i) => <button key={item.id} className={i === index ? "selected" : ""} onClick={() => { setIndex(() => i); if (i === index) onOpen(item.id); }}><span className={`tiny-tank tiny-${item.style}`}/>{item.name}<i>{String(i + 1).padStart(2, "0")}</i></button>)}</div><span className="keyboard-hint">← → キーで切り替え</span></div>
-      <div className="below-grid"><button className="mini-feature" onClick={onCharts}><span className="mini-icon">⌁</span><span><small>DATA & TRENDS</small><b>水槽の変化を見る</b></span><i>↗</i><div className="mini-spark"><svg viewBox="0 0 120 30"><path d="M0 24 C15 22 17 11 31 15 S49 22 61 13 78 17 91 8 108 12 120 3"/></svg></div></button><button className="mini-feature mission-feature" onClick={onMissions}><span className="mini-icon">✳</span><span><small>DAILY DISCOVERY</small><b>今日のミッション</b></span><i>↗</i><div className="mini-progress"><span style={{width: missionDone ? "100%" : "38%"}}/></div></button></div>
-    </section><aside className="right-column"><div className="level-panel"><div className="panel-eyebrow">YOUR AQUARIUM JOURNEY <span>✦</span></div><div className="level-title"><div className="level-medal">{data.user.level}</div><div><span>LEVEL {String(data.user.level).padStart(2, "0")}</span><h3>水景の探究者</h3></div><strong>{data.user.xp}<small> EXP</small></strong></div><div className="level-track"><i style={{width:`${data.user.xp % 100}%`}}/></div><div className="level-foot"><span>次のレベルまで</span><b>{100 - data.user.xp % 100} EXP</b></div><div className="level-divider"/><div className="mission-preview"><div><span className="mission-symbol">⌁</span><span><small>今日のミッション</small><b>水質を記録する</b></span></div><span className={missionDone ? "mission-status done" : "mission-status"}>{missionDone ? "達成" : "+15 XP"}</span></div>{missionDone && !claims.includes(claimKey) ? <Button variant="primary" className="claim-button" onClick={() => onMission("daily-measurement", 15)}>報酬を受け取る</Button> : <button className="panel-text-link" onClick={onMissions}>ミッションと実績を見る <b>→</b></button>}</div>
-      <div className="insight-teaser"><div className="insight-orbit"/><p className="eyebrow">AQUUMA INSIGHT</p><span className="insight-star">✳</span><h3>記録の先に、<br/><em>気づきがある。</em></h3><p>水槽の変化を一緒に振り返りましょう。記録をもとに、確認のヒントをご案内します。</p><button onClick={onAI}>AIに相談する <b>↗</b></button></div>
+    <div className="welcome-row"><div><p className="eyebrow">{welcomeDate} <span className="eyebrow-rule"/> YOUR AQUARIUM JOURNAL</p><h1>おかえりなさい、{data.user.name}<span className="aqua-period">。</span></h1><p className="page-description">水槽を、もっと深く。今日の変化を記録してみましょう。</p></div></div>
+    <div className="dashboard-grid"><section className="collection-column"><div className="collection-heading"><div><p className="eyebrow">YOUR COLLECTION <span>· {tanks.length} TANKS</span></p><h2>水槽一覧</h2></div><div className="carousel-control"><span><b>{String(index + 1).padStart(2, "0")}</b> / {String(tanks.length).padStart(2, "0")}</span></div></div>
+      <div className="featured-tank" key={current.id}><button className="featured-art-button" onPointerDown={startPhotoSwipe} onPointerUp={endPhotoSwipe} onLostPointerCapture={(event) => {
+        if (swipeStart.current?.pointerId === event.pointerId) swipeStart.current = null;
+      }} onClick={(event) => {
+        if (event.detail > 0 && suppressCardClick.current) return;
+        onOpen(current.id);
+      }} aria-label={`${current.name}。左右にスワイプして水槽を切り替え、タップで開く`}><TankArt tank={current}/><span className="art-label"><i/> 水槽</span><span className="photo-hint">クリックして水槽を開く ↗</span></button><div className="featured-copy"><div className="feature-topline"><span>{current.style === "forest" ? "水草レイアウト" : current.style === "river" ? "渓流・自然" : "ブルー・海水風"}</span><button className="icon-button" onClick={onAdd} aria-label="水槽を追加">＋</button></div><button className="tank-title-button" onClick={() => onOpen(current.id)}><h3>{current.name}</h3><span>↗</span></button><p className="tank-subtitle">{current.lengthCm && current.widthCm && current.heightCm ? `${current.lengthCm} × ${current.widthCm} × ${current.heightCm} cm` : "寸法未登録"}{current.volume ? <> <i/> 約{current.volume} L</> : null}</p><div className="feature-metrics"><Metric label="水温" value={latestMeasurement?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latestMeasurement?.ph?.toFixed(1) ?? "—"}/><Metric label="硝酸塩" value={latestMeasurement?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><div className="feature-foot"><span>{latestMeasurement ? `最終測定：${shortDate(latestMeasurement.date)}` : "測定値はまだありません"}</span><button onClick={() => onOpen(current.id)}>水槽を開く <b>→</b></button></div></div></div>
+      <div className="tank-selector-row"><div className="tank-selector">{tanks.map((item, i) => <button key={item.id} className={i === index ? "selected" : ""} onClick={() => { setIndex(() => i); if (i === index) onOpen(item.id); }}><span className={`tiny-tank tiny-${item.style}`}/>{item.name}<i>{String(i + 1).padStart(2, "0")}</i></button>)}<button type="button" className="tank-selector-add" onClick={onAdd}>＋ 水槽を追加</button></div><span className="keyboard-hint">左右にスワイプ・← → キーで切り替え</span></div>
+      <div className="below-grid"><button className="mini-feature" onClick={onCharts}><span className="mini-icon">⌁</span><span><small>DATA & TRENDS</small><b>水槽の変化を見る</b></span><i>↗</i><div className="mini-spark"><svg viewBox="0 0 120 30"><path d="M0 24 C15 22 17 11 31 15 S49 22 61 13 78 17 91 8 108 12 120 3"/></svg></div></button><button className="mini-feature" onClick={onInsights}><span className="mini-icon">≋</span><span><small>RECORD SUMMARY</small><b>記録を振り返る</b></span><i>↗</i></button></div>
+    </section><aside className="right-column"><div className="insight-teaser"><div className="insight-orbit"/><p className="eyebrow">AQUUMA INSIGHT</p><span className="insight-star">✳</span><h3>記録の先に、<br/><em>気づきがある。</em></h3><p>水槽の変化を一緒に振り返りましょう。記録をもとに、確認のヒントをご案内します。</p><button onClick={onAI}>AIに相談する <b>↗</b></button></div>
     </aside></div>
   </>;
 }
@@ -338,85 +300,197 @@ function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onMis
 function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) { return <div className="metric"><span>{label}</span><strong>{value}<small>{unit}</small></strong></div>; }
 function EmptyState({ title, text, action }: { title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><span>◌</span><h3>{title}</h3><p>{text}</p>{action}</div>; }
 
-function TankHome({ tank, records, latest, onAdd, onRecords, onChart, onAI, onEdit, onMission, claims }: { tank: Tank; records: AquariumRecord[]; latest?: AquariumRecord; onAdd: () => void; onRecords: () => void; onChart: () => void; onAI: () => void; onEdit: () => void; onMission: (key: string, xp: number) => void; claims: string[] }) {
-  const todayDone = records.some((item) => item.kind === "observation" && new Date(item.date).toLocaleDateString("sv-SE") === todayKey()) || claims.includes(`${todayKey()}-tank-observation`);
-  return <><PageHeading eyebrow="水槽の記録" title={tank.name} description={`${tank.size || "サイズ未登録"}${tank.volume ? ` · ${tank.volume} L` : ""}`} action={<div className="heading-actions"><Button onClick={onEdit}>水槽情報を編集</Button><Button variant="primary" onClick={onAdd}>＋ 今日の様子を記録</Button></div>}/><div className="beginner-tip"><b>毎日の管理は、まず「よく見る」ことから。</b><span>魚の泳ぎ方や食べ方など、気づいた変化があれば記録しましょう。水質測定や水換えは、必要なときに行った内容を残せば十分です。</span></div><div className="tank-home-layout"><div className="tank-home-main"><TankArt tank={tank} className="tank-home-art"/><div className="reading-strip"><Metric label="水温" value={latest?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latest?.ph?.toFixed(1) ?? "—"}/><Metric label="アンモニア" value={latest?.ammonia?.toString() ?? "—"} unit="mg/L"/><Metric label="亜硝酸" value={latest?.nitrite?.toString() ?? "—"} unit="mg/L"/><Metric label="硝酸塩" value={latest?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><section className="surface-panel"><div className="panel-title-row"><div><p className="eyebrow">最近の記録</p><h2>水槽の様子</h2></div><button className="link-button" onClick={onRecords}>記録をすべて見る →</button></div>{records.slice(0, 4).map((record) => <RecordRow key={record.id} record={record} onClick={onRecords}/>)}{!records.length && <EmptyState title="記録はまだありません" text="観察したことを一言残してみましょう。" action={<Button variant="primary" onClick={onAdd}>今日の様子を記録</Button>}/>}</section></div><aside className="tank-home-aside"><section className="surface-panel tank-facts"><div className="panel-title-row"><div><p className="eyebrow">水槽の情報</p><h2>プロフィール</h2></div></div><Fact label="飼育生体" value={tank.livestock}/><Fact label="水草" value={tank.plants}/><Fact label="使用機材" value={tank.equipment}/><Fact label="フィルター種類" value={tank.filterType ?? ""}/><Fact label="寸法" value={tank.lengthCm || tank.widthCm || tank.heightCm ? `${tank.lengthCm || "?"} × ${tank.widthCm || "?"} × ${tank.heightCm || "?"} cm` : ""}/><Fact label="バクテリア剤" value={tank.bacteriaProducts ?? ""}/><Fact label="カルキ抜き・調整剤" value={tank.waterConditionerProducts ?? ""}/><Fact label="メモ" value={tank.description}/>{tank.startedAt && <div className="started-note">飼い始めた日 <b>{new Date(`${tank.startedAt}T00:00:00`).toLocaleDateString("ja-JP")}</b></div>}</section><button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質の変化を見る</b><small>水温やpHの記録を比べる</small></div><i>→</i></button><button className="chart-callout ai-callout" onClick={onAI}><span>✳</span><div><b>記録について相談する</b><small>入力済みの内容を振り返る</small></div><i>→</i></button><div className="care-prompt"><span>今日の観察</span><b>{todayDone ? "今日の観察を記録しました" : "いつもと違う様子はありますか？"}</b><p>変化がなければ記録は不要です。気になったことだけ残しましょう。</p>{todayDone ? <span className="mission-status done">記録済み</span> : <Button onClick={() => onMission("tank-observation", 5)}>観察を記録する</Button>}</div></aside></div></>;
+function TankHome({ tank, messages, onSendChat, onQuickRecord, onSaveMemo, onChart, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onChart: () => void; onEdit: () => void }) {
+  const [memoOpen, setMemoOpen] = useState(false);
+  const dimensions = tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "寸法未登録";
+  const quickKinds: RecordKind[] = ["feeding", "care", "measurement", "water"];
+  return <>
+    <PageHeading eyebrow="水槽の記録" title={tank.name} description={`${dimensions}${tank.volume ? ` · 約${tank.volume} L` : ""}`} action={<Button onClick={onEdit}>水槽情報を編集</Button>}/>
+    <div className="beginner-tip"><b>毎日の管理は、まず「よく見る」ことから。</b><span>魚の泳ぎ方や食べ方など、気づいた変化があれば記録しましょう。水質測定や水換えは、必要なときに行った内容を残せば十分です。</span></div>
+    <div className="tank-home-layout">
+      <div className="tank-home-main">
+        <TankArt tank={tank} className="tank-home-art"/>
+
+
+      </div>
+      <aside className="tank-home-aside">
+        <section className="surface-panel tank-quick-actions">
+          <div className="panel-title-row"><div><p className="eyebrow">QUICK RECORD</p><h2>水槽の記録</h2></div></div>
+          <div className="tank-quick-action-grid">{quickKinds.map((kind) => <Button key={kind} onClick={() => onQuickRecord(kind)}>{kindLabels[kind]}</Button>)}</div>
+          <Button variant="primary" className="tank-memo-button" onClick={() => setMemoOpen(true)}>メモを残す</Button>
+          <button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質を見る</b><small>水温やpHの推移を確認</small></div><i>→</i></button>
+        </section>
+        <TankAIChatPanel tank={tank} messages={messages} onSend={onSendChat}/>
+        <div className="ad-slot" aria-label="広告掲載スペース"><span>広告</span><b>広告掲載スペース</b></div>
+      </aside>
+    </div>
+    {memoOpen && <MemoDialog onClose={() => setMemoOpen(false)} onSave={(detail) => { onSaveMemo(detail); setMemoOpen(false); }}/>}
+  </>;
 }
 
+function TankAIChatPanel({ tank, messages, onSend }: { tank: Tank; messages: ChatMessage[]; onSend: (text: string) => void }) {
+  const [input, setInput] = useState("");
+  const messageEnd = useRef<HTMLDivElement>(null);
+  useEffect(() => { messageEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages]);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = input.trim();
+    if (!text) return;
+    onSend(text);
+    setInput("");
+  }
+  return <section className="surface-panel tank-ai-entry" aria-label="AIに相談">
+    <div className="tank-ai-heading"><span>✳</span><div><p className="eyebrow">AI CHAT</p><h2>AIに相談</h2></div></div>
+    <div className="tank-ai-messages" aria-live="polite">
+      {!messages.length && <div className="chat-message assistant"><span className="chat-avatar">✳</span><div><b>AQUMA Guide</b><p>{tank.name}の記録をもとに、気になることを一緒に確認します。</p></div></div>}
+      {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <span className="chat-avatar">✳</span>}<div><p>{message.text}</p></div></div>)}
+      <div ref={messageEnd}/>
+    </div>
+    <form className="tank-ai-prompt" onSubmit={submit}>
+      <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="水槽について相談する…" aria-label="AIへの相談内容" />
+      <button type="submit" disabled={!input.trim()} aria-label="相談を送信">↑</button>
+    </form>
+  </section>;
+}
+
+function MemoDialog({ onClose, onSave }: { onClose: () => void; onSave: (detail: string) => void }) {
+  const [detail, setDetail] = useState("");
+  function submit(event: FormEvent) { event.preventDefault(); if (detail.trim()) onSave(detail.trim()); }
+  return <div className="memo-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="memo-dialog surface-panel" role="dialog" aria-modal="true" aria-labelledby="memo-dialog-title"><div className="panel-title-row"><div><p className="eyebrow">水槽の記録</p><h2 id="memo-dialog-title">メモを残す</h2></div><button className="icon-button" type="button" aria-label="閉じる" onClick={onClose}>×</button></div><form onSubmit={submit}><label className="field">メモ<textarea autoFocus rows={5} maxLength={2000} value={detail} onChange={(event) => setDetail(event.target.value)} placeholder="水槽の様子や気づいたことを入力"/></label><div className="form-footer"><Button type="button" onClick={onClose}>キャンセル</Button><span/><Button variant="primary" type="submit" disabled={!detail.trim()}>メモを保存</Button></div></form></section></div>;
+}
+
+function otherEquipmentSummary(tank: Tank) {
+  const items = (tank.otherEquipmentItems ?? []).map((item) => [item.name, item.details].filter(Boolean).join(" · "));
+  return [tank.equipment, ...items].filter(Boolean).join("、");
+}
+function equipmentSummary(present?: boolean, details?: string) {
+  if (present == null) return "未登録";
+  return present ? `あり${details?.trim() ? ` · ${details.trim()}` : ""}` : "なし";
+}
+function EquipmentCheckRow({ label, checked, details, onCheckedChange, onDetailsChange, presenceText = "あり", detailsPlaceholder = "メーカー・型番（任意）", filterType, onFilterTypeChange }: { label: string; checked: boolean; details: string; onCheckedChange: (checked: boolean) => void; onDetailsChange: (details: string) => void; presenceText?: string; detailsPlaceholder?: string; filterType?: string; onFilterTypeChange?: (value: string) => void }) {
+  return <div className={`equipment-check-row ${onFilterTypeChange ? "filter-equipment-row" : ""}`}><label><input type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)}/><span>{label}{presenceText}</span></label>{onFilterTypeChange && <select className="filter-type-select" aria-label="フィルター方式" value={filterType ?? ""} onChange={(event) => onFilterTypeChange(event.target.value)} disabled={!checked}><option value="">方式（任意）</option><option>外部式</option><option>上部式</option><option>外掛け式</option><option>底面式</option><option>スポンジ式</option><option>投げ込み式</option><option>オーバーフロー</option><option>その他</option></select>}<input type="text" value={details} onChange={(event) => onDetailsChange(event.target.value)} placeholder={detailsPlaceholder} aria-label={`${label}のメーカー・型番`} disabled={!checked}/></div>;
+}
 function Fact({ label, value }: { label: string; value: string }) { return <div className="fact-row"><span>{label}</span><p>{value || "未登録"}</p></div>; }
 function RecordRow({ record, onClick }: { record: AquariumRecord; onClick: () => void }) { return <button className="record-row" onClick={onClick}><span className={`record-kind kind-${record.kind}`}>{record.kind === "measurement" ? "⌁" : record.kind === "water" ? "◉" : record.kind === "feeding" ? "✳" : "↗"}</span><span className="record-row-copy"><b>{record.title}</b><small>{record.detail}</small></span><time>{dateTime(record.date)}</time><i>→</i></button>; }
 
 function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (tank: Tank) => void; onCancel: () => void; onDelete?: () => void }) {
-  const [form, setForm] = useState(() => tank ? { ...tank } : { id: uid("tank"), name: "", style: "forest" as Tank["style"], size: "", volume: 0, startedAt: "", livestock: "", plants: "", equipment: "", description: "", createdAt: new Date().toISOString() });
-  const [step, setStep] = useState<"photo" | "details">(tank ? "details" : "photo");
+  const [form, setForm] = useState(() => {
+    if (!tank) return { id: uid("tank"), name: "", nameReading: "", style: "forest" as Tank["style"], size: "", volume: 0, startedAt: "", livestock: "", livestockItems: [{ id: uid("livestock"), name: "" }], plants: "", equipment: "", otherEquipmentItems: [] as NonNullable<Tank["otherEquipmentItems"]>, filterPresent: false, heaterPresent: false, airPumpPresent: false, lightingPresent: false, thermometerPresent: false, bacteriaProductsPresent: false, chlorineRemoverPresent: false, waterConditionerPresent: false, description: "", createdAt: new Date().toISOString() };
+    const livestockItems = tank.livestockItems?.length ? tank.livestockItems : [{ id: uid("livestock"), name: tank.livestock ?? "" }];
+    const otherEquipmentItems = tank.otherEquipmentItems ?? (tank.equipment.trim() ? [{ id: uid("equipment"), name: tank.equipment, details: "" }] : []);
+    return { ...tank, livestockItems, equipment: tank.otherEquipmentItems ? tank.equipment : "", otherEquipmentItems, filterPresent: tank.filterPresent ?? Boolean(tank.filterType), bacteriaProductsPresent: tank.bacteriaProductsPresent ?? Boolean(tank.bacteriaProducts), chlorineRemoverPresent: tank.chlorineRemoverPresent ?? false, waterConditionerPresent: tank.waterConditionerPresent ?? Boolean(tank.waterConditionerProducts) };
+  });
+  const [plantsItems, setPlantsItems] = useState<string[]>(() => tank?.plants ? tank.plants.split(/[,、\n]/).map((item) => item.trim()).filter(Boolean) : []);
+  const [startedAtInput, setStartedAtInput] = useState(() => (tank?.startedAt ?? "").replace(/-/g, "/"));
   const [error, setError] = useState("");
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analysisNotice, setAnalysisNotice] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [pendingTank, setPendingTank] = useState<Tank | null>(null);
+  const widthCm = Number(form.lengthCm);
+  const depthCm = Number(form.widthCm);
+  const heightCm = Number(form.heightCm);
+  const estimatedVolume = widthCm > 0 && depthCm > 0 && heightCm > 0 ? Math.round(widthCm * depthCm * heightCm / 1000) : 0;
   function update<K extends keyof Tank>(key: K, value: Tank[K]) { setForm((current) => ({ ...current, [key]: value })); }
+  function updateStartedAt(value: string) {
+    const digits = value.replace(/\D/g, "").slice(0, 8);
+    const formatted = digits.length <= 4 ? digits : digits.length <= 6 ? `${digits.slice(0, 4)}/${digits.slice(4)}` : `${digits.slice(0, 4)}/${digits.slice(4, 6)}/${digits.slice(6)}`;
+    setStartedAtInput(formatted);
+    setError("");
+    if (!digits) { update("startedAt", ""); return; }
+    if (digits.length !== 8) { update("startedAt", ""); return; }
+    const year = Number(digits.slice(0, 4));
+    const month = Number(digits.slice(4, 6));
+    const day = Number(digits.slice(6, 8));
+    const date = new Date(year, month - 1, day);
+    const valid = year >= 1000 && date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+    update("startedAt", valid ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}` : "");
+  }
   async function choosePhoto(file?: File) {
     if (!file) return;
     setError("");
     try { update("photo", await imageToData(file)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "画像を読み込めませんでした。"); }
   }
-  async function analyzePhoto() {
-    if (!form.photo || analyzing) return;
-    setAnalyzing(true); setError(""); setAnalysisNotice("");
-    try {
-      const analysisImage = await imageForAnalysis(form.photo);
-      const response = await fetch("/api/ai/analyze-tank", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: analysisImage }) });
-      const payload = await response.json() as { text?: string; error?: string };
-      if (!response.ok || !payload.text) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
-      const text = payload.text.replace(/```(?:json)?/gi, "").replace(/```/g, "").trim();
-      const jsonText = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-      const raw = JSON.parse(jsonText || text) as Record<string, unknown>;
-      const aliases: Record<string, keyof Pick<Tank, "style" | "livestock" | "plants" | "equipment" | "description">> = { style: "style", tankStyle: "style", tank_style: "style", aquarium_style: "style", 水槽スタイル: "style", livestock: "livestock", fish: "livestock", fish_species: "livestock", 生体: "livestock", plants: "plants", aquatic_plants: "plants", 水草: "plants", equipment: "equipment", visibleEquipment: "equipment", visible_equipment: "equipment", 機材: "equipment", description: "description", notes: "description", 確認事項: "description" };
-      const fields: Partial<Pick<Tank, "style" | "livestock" | "plants" | "equipment" | "description">> = {};
-      for (const [key, value] of Object.entries(raw)) {
-        const field = aliases[key];
-        const normalizedValue = Array.isArray(value) ? value.filter((part): part is string => typeof part === "string").join("、") : value;
-        if (!field || typeof normalizedValue !== "string" || !normalizedValue.trim()) continue;
-        if (field === "style") {
-          const normalized = normalizedValue.trim().toLowerCase();
-          if (["forest", "river", "ocean"].includes(normalized)) fields.style = normalized as Tank["style"];
-          else if (normalized.includes("海水") || normalized.includes("marine")) fields.style = "ocean";
-          else if (normalized.includes("渓流") || normalized.includes("river")) fields.style = "river";
-          else if (normalized.includes("水草") || normalized.includes("nature") || normalized.includes("forest")) fields.style = "forest";
-        } else fields[field] = normalizedValue.trim();
-      }
-      const entries = Object.entries(fields).filter(([, value]) => Boolean(value));
-      if (!entries.length) {
-        setAnalysisNotice("AIは写真から確かな候補を見つけられませんでした。分かる情報を下の欄に入力してください。");
-        return;
-      }
-      setForm((current) => ({ ...current, ...fields }));
-      setAnalysisNotice(`${entries.length}項目を候補として入力しました。写真と照らし合わせて確認してください。`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "写真を解析できませんでした。もう一度お試しください。"); }
-    finally { setAnalyzing(false); }
+  function addPlant() { setPlantsItems((items) => [...items, ""]); }
+  function editPlant(index: number, value: string) { setPlantsItems((items) => items.map((item, itemIndex) => itemIndex === index ? value : item)); }
+  function removePlant(index: number) { setPlantsItems((items) => items.filter((_, itemIndex) => itemIndex !== index)); }
+  function addLivestockItem() {
+    update("livestockItems", [...(form.livestockItems ?? []), { id: uid("livestock"), name: "" }]);
+  }
+  function editLivestockItem(id: string, name: string) {
+    setForm((current) => ({ ...current, livestockItems: (current.livestockItems ?? []).map((item) => item.id === id ? { ...item, name } : item) }));
+  }
+  function removeLivestockItem(id: string) {
+    const items = (form.livestockItems ?? []).filter((item) => item.id !== id);
+    update("livestockItems", items.length ? items : [{ id: uid("livestock"), name: "" }]);
+  }
+  function addOtherEquipment() {
+    const items = form.otherEquipmentItems ?? [];
+    update("otherEquipmentItems", [...items, { id: uid("equipment"), name: "", details: "" }]);
+  }
+  function editOtherEquipment(id: string, key: "name" | "details", value: string) {
+    setForm((current) => ({ ...current, otherEquipmentItems: (current.otherEquipmentItems ?? []).map((item) => item.id === id ? { ...item, [key]: value } : item) }));
+  }
+  function removeOtherEquipment(id: string) {
+    update("otherEquipmentItems", (form.otherEquipmentItems ?? []).filter((item) => item.id !== id));
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!form.name.trim()) { setError("水槽名を入力してください。"); return; }
-    onSave({ ...form, name: form.name.trim(), volume: Number(form.volume) || 0 });
+    setAttempted(true);
+    const missing = [!form.name.trim() && "水槽名", (!form.lengthCm || (Number(form.lengthCm) < 1 || Number(form.lengthCm) > 1000)) && "幅（1cm以上）", (!form.widthCm || (Number(form.widthCm) < 1 || Number(form.widthCm) > 1000)) && "奥行き（1cm以上）", (!form.heightCm || (Number(form.heightCm) < 1 || Number(form.heightCm) > 1000)) && "高さ（1cm以上）", !(form.livestockItems ?? []).some((item) => item.name.trim()) && "飼育生体"].filter(Boolean);
+    if (missing.length) { setError(`必須項目を入力してください：${missing.join("・")}`); return; }
+    if (startedAtInput && !form.startedAt) { setError("飼育開始日が正しくありません。8桁で入力してください（例：20261203）。"); return; }
+    const livestockItems = (form.livestockItems ?? []).map((item) => ({ ...item, name: item.name.trim() })).filter((item) => item.name);
+    const otherEquipmentItems = (form.otherEquipmentItems ?? []).filter((item) => item.name.trim() || item.details.trim()).map((item) => ({ ...item, name: item.name.trim(), details: item.details.trim() }));
+    setPendingTank({ ...form, name: form.name.trim(), nameReading: form.nameReading?.trim() || undefined, livestock: livestockItems.map((item) => item.name).join("、"), livestockItems, plants: plantsItems.map((item) => item.trim()).filter(Boolean).join("、"), volume: estimatedVolume, otherEquipmentItems });
+    setError("");
+    setConfirming(true);
   }
-  if (step === "photo") return <><PageHeading eyebrow="水槽の準備 · 1 / 2" title="水槽の写真を選ぶ" description="写真は任意です。後から登録することもできます。"/><section className="surface-panel editor-form tank-photo-step"><label className="field wide">水槽の写真（任意）<input type="file" accept="image/*" onChange={(event) => void choosePhoto(event.target.files?.[0])}/><small className="field-hint">選んだ写真は次の画面で確認できます。画像は最大8MB。</small></label>{form.photo && <img className="upload-preview" src={form.photo} alt="選択した水槽写真のプレビュー"/>}{error && <p className="form-error" role="alert">{error}</p>}<div className="local-photo-notice"><b>写真の取り扱い</b><span>AI解析を実行した場合、写真はGitHub Codespaceへ送られ、そこで処理されます。</span></div><div className="form-footer"><Button type="button" onClick={onCancel}>キャンセル</Button><span/><Button type="button" onClick={() => setStep("details")}>写真を使わず入力</Button><Button type="button" variant="primary" disabled={!form.photo} onClick={() => setStep("details")}>写真を確認して次へ</Button></div></section></>;
-
-  return <><PageHeading eyebrow={tank ? "水槽の準備" : "水槽の準備 · 2 / 2"} title={tank ? "水槽の情報を編集" : "情報を確認して登録"} description="内容を確認し、必要な項目を編集してください。水槽名以外は空欄でも登録できます。"/><form className="surface-panel editor-form" onSubmit={submit}>{!tank && <div className="local-photo-notice"><b>登録前の確認</b><span>画像解析時は写真をGitHub Codespaceへ送り、そこで処理します。候補を確認・編集してから登録してください。</span></div>}{!tank && form.photo && <div className="local-ai-actions"><Button type="button" disabled={analyzing} onClick={() => void analyzePhoto()}>{analyzing ? "AIが写真を解析中…時間がかかることがあります" : "AIで写真から候補を作る"}</Button><small>AIは写真から読み取れる候補だけを提示します。寸法や使用製品などはご自身で入力してください。</small>{analysisNotice && <p className="analysis-notice" role="status">{analysisNotice}</p>}</div>}{!tank && !form.photo && analysisNotice && <p className="analysis-notice" role="status">{analysisNotice}</p>}<div className="editor-grid">
-    <label className="field wide">水槽の名前（必須） <input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="例：リビングの水槽" required maxLength={40}/></label>
-    <label className="field">水槽スタイル <select value={form.style} onChange={(e) => update("style", e.target.value as Tank["style"])}><option value="forest">水草レイアウト</option><option value="river">渓流・自然</option><option value="ocean">ブルー・海水風</option></select></label>
-    <label className="field">水槽サイズ（任意） <input value={form.size} onChange={(e) => update("size", e.target.value)} placeholder="例：小型、60cm規格など"/></label>
-    <div className="field-group wide"><p className="field-group-label">水槽の寸法（任意） <span>写真から正確に判断できないため、分かる場合だけ入力</span></p><div className="measurement-inputs"><label className="field">幅 (cm)<input type="number" min="1" max="1000" value={form.lengthCm ?? ""} onChange={(e) => update("lengthCm", e.target.value)} placeholder="60"/></label><label className="field">奥行き (cm)<input type="number" min="1" max="1000" value={form.widthCm ?? ""} onChange={(e) => update("widthCm", e.target.value)} placeholder="30"/></label><label className="field">高さ (cm)<input type="number" min="1" max="1000" value={form.heightCm ?? ""} onChange={(e) => update("heightCm", e.target.value)} placeholder="36"/></label></div></div>
-    {tank && <label className="field wide">水槽の写真 <input type="file" accept="image/*" onChange={(e) => void choosePhoto(e.target.files?.[0])}/>{form.photo && <img className="upload-preview" src={form.photo} alt="水槽写真プレビュー"/>}<small className="field-hint">画像は端末内で縮小して保存します（最大8MB）。外部送信はしません。</small></label>}
-    <label className="field">水量（L・任意） <input type="number" min="0" max="5000" value={form.volume || ""} onChange={(e) => update("volume", Number(e.target.value))} placeholder="分かれば入力"/></label>
-    <label className="field">飼い始めた日（任意） <input type="date" value={form.startedAt} onChange={(e) => update("startedAt", e.target.value)}/></label>
-    <label className="field wide">飼っている魚や生き物（任意） <textarea value={form.livestock} onChange={(e) => update("livestock", e.target.value)} rows={2} placeholder="例：メダカ 5匹。まだ分からなくても大丈夫です。"/></label>
-    <label className="field wide">水草（任意） <textarea value={form.plants} onChange={(e) => update("plants", e.target.value)} rows={2} placeholder="水草があれば名前を入力"/></label>
-    <label className="field">フィルターの種類（任意） <select value={form.filterType ?? ""} onChange={(e) => update("filterType", e.target.value)}><option value="">選択してください／不明</option><option>外部式</option><option>上部式</option><option>外掛け式</option><option>底面式</option><option>スポンジ式</option><option>投げ込み式</option><option>オーバーフロー</option><option>その他</option></select><small className="field-hint">写真では種類を誤認することがあるため、分かる場合だけ選択してください。</small></label>
-    <label className="field wide">その他の機材（任意） <textarea value={form.equipment} onChange={(e) => update("equipment", e.target.value)} rows={2} placeholder="例：ヒーター、エアポンプ、照明。型番が分かれば一緒に入力"/></label>
-    <label className="field wide">使っているバクテリア剤（任意） <textarea value={form.bacteriaProducts ?? ""} onChange={(e) => update("bacteriaProducts", e.target.value)} rows={2} placeholder="商品名、使用量、使用頻度など。使っていない・不明なら空欄"/></label>
-    <label className="field wide">使っているカルキ抜き・水質調整剤（任意） <textarea value={form.waterConditionerProducts ?? ""} onChange={(e) => update("waterConditionerProducts", e.target.value)} rows={2} placeholder="商品名、使用量など。使っていない・不明なら空欄"/></label>
+  if (confirming && pendingTank) {
+    const confirmationRows: Array<[string, string]> = [
+      ["水槽名", pendingTank.name],
+      ["水槽名のよみがな", pendingTank.nameReading ?? ""],
+      ["水槽の寸法", `${pendingTank.lengthCm} × ${pendingTank.widthCm} × ${pendingTank.heightCm} cm`],
+      ["水量の概算", `約${pendingTank.volume} L`],
+      ["飼育開始日", pendingTank.startedAt || "未入力"],
+      ["飼育生体", pendingTank.livestock || "未入力"],
+      ["水草", pendingTank.plants || "特になし"],
+      ["フィルター", equipmentSummary(pendingTank.filterPresent, pendingTank.filterDetails)],
+      ["フィルター方式", pendingTank.filterType || "未選択"],
+      ["ヒーター", equipmentSummary(pendingTank.heaterPresent, pendingTank.heaterDetails)],
+      ["エアポンプ（酸素ポンプ）", equipmentSummary(pendingTank.airPumpPresent, pendingTank.airPumpDetails)],
+      ["照明", equipmentSummary(pendingTank.lightingPresent, pendingTank.lightingDetails)],
+      ["水温計", equipmentSummary(pendingTank.thermometerPresent, pendingTank.thermometerDetails)],
+      ["バクテリア剤", equipmentSummary(pendingTank.bacteriaProductsPresent, pendingTank.bacteriaProducts)],
+      ["カルキ抜き", equipmentSummary(pendingTank.chlorineRemoverPresent, pendingTank.chlorineRemoverProduct)],
+      ["その他の水質調整剤", equipmentSummary(pendingTank.waterConditionerPresent, pendingTank.waterConditionerProducts)],
+      ["その他の機材", otherEquipmentSummary(pendingTank) || "特になし"],
+      ["メモ", pendingTank.description || "なし"],
+    ];
+    return <><PageHeading eyebrow="水槽の準備" title="入力内容の確認" description="入力した内容を確認して、登録を確定してください。"/><section className="surface-panel editor-form tank-confirmation">{pendingTank.photo && <img className="upload-preview" src={pendingTank.photo} alt="登録する水槽の写真"/>}<dl>{confirmationRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><div className="form-footer"><Button type="button" onClick={() => setConfirming(false)}>戻って編集</Button><span/><Button variant="primary" type="button" onClick={() => onSave(pendingTank)}>{tank ? "変更を保存" : "この内容で登録"}</Button></div></section></>;
+  }
+  return <><PageHeading eyebrow="水槽の準備" title={tank ? "水槽の情報を編集" : "水槽を登録"} description="水槽名・寸法・飼育している魚や生き物を入力してください。水量は寸法から概算します。"/><form className="surface-panel editor-form" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Enter" && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault(); }}><div className="editor-grid">
+    <label className="field wide">水槽の写真（任意） <input type="file" accept="image/*" onChange={(e) => void choosePhoto(e.target.files?.[0])}/>{form.photo && <img className="upload-preview" src={form.photo} alt="水槽写真プレビュー"/>}<small className="field-hint">画像は端末内で縮小して保存します（最大8MB）。</small></label>
+    <label className={`field wide ${attempted && !form.name.trim() ? "field-invalid" : ""}`}>水槽の名前（必須） <input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="例：リビングの水槽" maxLength={40}/>{attempted && !form.name.trim() && <small className="validation-message">水槽名を入力してください。</small>}</label>
+    <label className="field wide">水槽名のよみがな（任意） <input value={form.nameReading ?? ""} onChange={(e) => update("nameReading", e.target.value)} placeholder="例：りびんぐのすいそう" maxLength={80}/><small>五十音順の並び替えに使います。</small></label>
+    <div className="field-group wide"><p className="field-group-label">水槽の寸法（必須） <span>幅 × 奥行き × 高さから水量を概算します</span></p><div className="measurement-inputs"><label className={`field ${attempted && (!form.lengthCm || (Number(form.lengthCm) < 1 || Number(form.lengthCm) > 1000)) ? "field-invalid" : ""}`}>幅 (cm)<input type="number" value={form.lengthCm ?? ""} onChange={(e) => update("lengthCm", e.target.value)} placeholder="60"/>{attempted && (!form.lengthCm || (Number(form.lengthCm) < 1 || Number(form.lengthCm) > 1000)) && <small className="validation-message">1〜1,000cmで入力してください。</small>}</label><label className={`field ${attempted && (!form.widthCm || (Number(form.widthCm) < 1 || Number(form.widthCm) > 1000)) ? "field-invalid" : ""}`}>奥行き (cm)<input type="number" value={form.widthCm ?? ""} onChange={(e) => update("widthCm", e.target.value)} placeholder="30"/>{attempted && (!form.widthCm || (Number(form.widthCm) < 1 || Number(form.widthCm) > 1000)) && <small className="validation-message">1〜1,000cmで入力してください。</small>}</label><label className={`field ${attempted && (!form.heightCm || (Number(form.heightCm) < 1 || Number(form.heightCm) > 1000)) ? "field-invalid" : ""}`}>高さ (cm)<input type="number" value={form.heightCm ?? ""} onChange={(e) => update("heightCm", e.target.value)} placeholder="36"/>{attempted && (!form.heightCm || (Number(form.heightCm) < 1 || Number(form.heightCm) > 1000)) && <small className="validation-message">1〜1,000cmで入力してください。</small>}</label></div></div>
+    <div className="field calculated-volume"><span>水量の概算</span><strong>{estimatedVolume ? `約${estimatedVolume} L` : "寸法を入力してください"}</strong><small>幅 × 奥行き × 高さ ÷ 1,000。実際の水量は底砂などで少なくなります。</small></div>
+    <label className="field">飼育開始日（任意） <input className="date-text-input" type="text" inputMode="numeric" autoComplete="off" value={startedAtInput} onChange={(e) => updateStartedAt(e.target.value)} placeholder="年/月/日" maxLength={10}/><small className="field-hint">8桁で入力します（例：20261203）。「/」は自動で入ります。分からない場合は空欄で大丈夫です。</small></label>
+    <div className={`field-group wide livestock-list ${attempted && !(form.livestockItems ?? []).some((item) => item.name.trim()) ? "field-invalid" : ""}`}><div className="other-equipment-heading"><p className="field-group-label">飼っている魚や生き物（必須） <span>1項目以上入力してください</span></p><Button type="button" onClick={addLivestockItem}>＋ 追加</Button></div>{(form.livestockItems ?? []).map((item, index) => <div className="livestock-entry" key={item.id}><input type="text" value={item.name} onChange={(e) => editLivestockItem(item.id, e.target.value)} placeholder={index === 0 ? "例：メダカ 5匹" : "魚・生き物の種類や匹数"} aria-label={`飼育生体 ${index + 1}`}/><Button type="button" className="remove-equipment-button" onClick={() => removeLivestockItem(item.id)}>削除</Button></div>)}<small className="field-hint">魚や生き物ごとに入力します。不明なら「不明」、これから飼う場合は「飼育予定」と入力してください。</small>{attempted && !(form.livestockItems ?? []).some((item) => item.name.trim()) && <small className="validation-message">飼育生体を1項目以上入力してください。</small>}</div>
+    <div className="field-group wide livestock-list"><div className="other-equipment-heading"><p className="field-group-label">水草（任意） <span>水草がある場合は追加してください</span></p><Button type="button" onClick={addPlant}>＋ 追加</Button></div>{plantsItems.map((plant, index) => <div className="livestock-entry" key={`plant-${index}`}><input type="text" value={plant} onChange={(event) => editPlant(index, event.target.value)} placeholder="水草の名前" aria-label={`水草 ${index + 1}`}/><Button type="button" className="remove-equipment-button" onClick={() => removePlant(index)}>削除</Button></div>)}{plantsItems.length === 0 && <small className="field-hint">登録がない場合は「特になし」として表示されます。</small>}</div>
+    <div className="field-group wide equipment-checklist"><p className="field-group-label">主な飼育機材 <span>チェックあり＝使用中、未チェック＝なし</span></p>
+      <EquipmentCheckRow label="フィルター" checked={Boolean(form.filterPresent)} details={form.filterDetails ?? ""} onCheckedChange={(value) => { update("filterPresent", value); if (!value) update("filterType", ""); }} onDetailsChange={(value) => update("filterDetails", value)} filterType={form.filterType ?? ""} onFilterTypeChange={(value) => update("filterType", value)}/>
+      <EquipmentCheckRow label="ヒーター" checked={Boolean(form.heaterPresent)} details={form.heaterDetails ?? ""} onCheckedChange={(value) => update("heaterPresent", value)} onDetailsChange={(value) => update("heaterDetails", value)}/>
+      <EquipmentCheckRow label="エアポンプ（酸素ポンプ）" checked={Boolean(form.airPumpPresent)} details={form.airPumpDetails ?? ""} onCheckedChange={(value) => update("airPumpPresent", value)} onDetailsChange={(value) => update("airPumpDetails", value)}/>
+      <EquipmentCheckRow label="照明" checked={Boolean(form.lightingPresent)} details={form.lightingDetails ?? ""} onCheckedChange={(value) => update("lightingPresent", value)} onDetailsChange={(value) => update("lightingDetails", value)}/>
+      <EquipmentCheckRow label="水温計" checked={Boolean(form.thermometerPresent)} details={form.thermometerDetails ?? ""} onCheckedChange={(value) => update("thermometerPresent", value)} onDetailsChange={(value) => update("thermometerDetails", value)}/>
+      <EquipmentCheckRow label="バクテリア剤" presenceText="を使用中" details={form.bacteriaProducts ?? ""} detailsPlaceholder="商品名・メーカー（任意）" checked={Boolean(form.bacteriaProductsPresent)} onCheckedChange={(value) => update("bacteriaProductsPresent", value)} onDetailsChange={(value) => update("bacteriaProducts", value)}/>
+      <EquipmentCheckRow label="カルキ抜き" presenceText="を使用中" details={form.chlorineRemoverProduct ?? ""} detailsPlaceholder="商品名・メーカー（任意）" checked={Boolean(form.chlorineRemoverPresent)} onCheckedChange={(value) => update("chlorineRemoverPresent", value)} onDetailsChange={(value) => update("chlorineRemoverProduct", value)}/>
+      <EquipmentCheckRow label="その他の水質調整剤" presenceText="を使用中" details={form.waterConditionerProducts ?? ""} detailsPlaceholder="商品名・メーカー（任意）" checked={Boolean(form.waterConditionerPresent)} onCheckedChange={(value) => update("waterConditionerPresent", value)} onDetailsChange={(value) => update("waterConditionerProducts", value)}/>
+    </div>
+    <div className="field-group wide other-equipment-group"><div className="other-equipment-heading"><p className="field-group-label">その他の機材（任意） <span>必要な機材を追加してください</span></p><Button type="button" onClick={addOtherEquipment}>＋ 追加</Button></div>{(form.otherEquipmentItems ?? []).map((item, index) => <div className="other-equipment-row" key={item.id}><input type="text" value={item.name} onChange={(e) => editOtherEquipment(item.id, "name", e.target.value)} placeholder="機材名（例：冷却ファン）" aria-label={`その他の機材 ${index + 1} の名前`}/><input type="text" value={item.details} onChange={(e) => editOtherEquipment(item.id, "details", e.target.value)} placeholder="メーカー・型番（任意）" aria-label={`その他の機材 ${index + 1} のメーカー・型番`}/><Button type="button" className="remove-equipment-button" onClick={() => removeOtherEquipment(item.id)}>削除</Button></div>)}</div>
     <label className="field wide">メモ（任意） <textarea value={form.description} onChange={(e) => update("description", e.target.value)} rows={3} placeholder="水槽について気づいたこと"/></label>
-  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}{!tank && <Button type="button" onClick={() => setStep("photo")}>写真を選び直す</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">{tank ? "変更を保存" : "確認して登録"}</Button></div></form></>;
+  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">確認画面へ</Button></div></form></>;
 }
 
 function RecordList({ records, tanks, filter, setFilter, search, setSearch, tankFilter, setTankFilter, onAdd, onOpen, onTank }: { records: AquariumRecord[]; tanks: Tank[]; filter: RecordKind | "all"; setFilter: (kind: RecordKind | "all") => void; search: string; setSearch: (value: string) => void; tankFilter: string; setTankFilter: (id: string) => void; onAdd: () => void; onOpen: (id: string) => void; onTank: (id: string) => void }) {
@@ -426,8 +500,27 @@ function RecordList({ records, tanks, filter, setFilter, search, setSearch, tank
   weekStart.setDate(weekStart.getDate() - 6);
   const visible = records.filter((item) => (period === "all" || new Date(item.date).getTime() >= weekStart.getTime()) && (filter === "all" || item.kind === filter) && (tankFilter === "all" || item.tankId === tankFilter) && `${item.title} ${item.detail}`.toLowerCase().includes(search.toLowerCase()));
   const groups = visible.reduce<Record<string, AquariumRecord[]>>((acc, record) => { const key = new Date(record.date).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" }); (acc[key] ??= []).push(record); return acc; }, {});
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+
+  async function exportRecords(format: "xlsx" | "docx") {
+    setExporting(true);
+    setExportError("");
+    try {
+      const date = exportDate();
+      const rows = recordExportRows(visible, tanks);
+      const file = format === "xlsx" ? await createRecordsExcel(rows) : await createRecordsWord(rows, date);
+      downloadFile(file, `AQUMA記録_${date}.${format}`);
+    } catch (error) {
+      console.error("Record export failed", error);
+      setExportError("ファイルを作成できませんでした。もう一度お試しください。");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const periodCount = period === "week" ? `${visible.length}件` : `全${visible.length}件`;
-  return <><PageHeading eyebrow="水槽の記録" title="記録" description="古い記録も保存されています。通常は直近7日分を表示し、必要な期間をファイルに出力できます。" action={<Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/><div className="record-toolbar"><div className="record-period" role="group" aria-label="表示期間"><button className={period === "week" ? "active" : ""} onClick={() => setPeriod("week")}>直近7日</button><button className={period === "all" ? "active" : ""} onClick={() => setPeriod("all")}>全期間</button></div><label className="search-box"><span>⌕</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="記録を検索"/></label><select aria-label="記録種別で絞り込む" value={filter} onChange={(e) => setFilter(e.target.value as RecordKind | "all")}><option value="all">すべての記録</option>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><select aria-label="水槽で絞り込む" value={tankFilter} onChange={(e) => { setTankFilter(e.target.value); if (e.target.value !== "all") onTank(e.target.value); }}><option value="all">すべての水槽</option>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><div className="record-export-actions"><button onClick={() => downloadRecordsCsv(visible, tanks)}>Excel用CSV</button><button onClick={() => downloadRecordsWord(visible, tanks)}>Word用ファイル</button></div></div><p className="record-export-note">表示中の {periodCount} を出力します。全記録を書き出す場合は「全期間」を選んでください。</p><div className="record-list-page">{Object.entries(groups).map(([date, dayRecords]) => <section className="record-day" key={date}><div className="day-label"><b>{date}</b><span>{dayRecords.length}件</span></div><div className="surface-panel record-day-list">{dayRecords.map((record) => <RecordRow key={record.id} record={record} onClick={() => onOpen(record.id)}/>)}</div></section>)}{!visible.length && <EmptyState title={period === "week" ? "直近7日間の記録はありません" : "該当する記録がありません"} text={period === "week" ? "過去の記録は「全期間」で確認できます。" : "検索条件を変えるか、新しい記録を追加してください。"} action={period === "week" ? <Button onClick={() => setPeriod("all")}>全期間を見る</Button> : <Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/>}</div></>;
+  return <><PageHeading eyebrow="水槽の記録" title="記録" description="古い記録も保存されています。通常は直近7日分を表示し、必要な期間をファイルに出力できます。" action={<Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/><div className="record-toolbar"><div className="record-period" role="group" aria-label="表示期間"><button className={period === "week" ? "active" : ""} onClick={() => setPeriod("week")}>直近7日</button><button className={period === "all" ? "active" : ""} onClick={() => setPeriod("all")}>全期間</button></div><label className="search-box"><span>⌕</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="記録を検索"/></label><select aria-label="記録種別で絞り込む" value={filter} onChange={(e) => setFilter(e.target.value as RecordKind | "all")}><option value="all">すべての記録</option>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><select aria-label="水槽で絞り込む" value={tankFilter} onChange={(e) => { setTankFilter(e.target.value); if (e.target.value !== "all") onTank(e.target.value); }}><option value="all">すべての水槽</option>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><div className="record-export-actions"><button disabled={exporting} onClick={() => void exportRecords("xlsx")}>Excel (.xlsx)</button><button disabled={exporting} onClick={() => void exportRecords("docx")}>Word (.docx)</button></div></div><p className="record-export-note">表示中の {periodCount} を出力します。全記録を書き出す場合は「全期間」を選んでください。</p>{exportError && <p className="record-export-note" role="alert">{exportError}</p>}<div className="record-list-page">{Object.entries(groups).map(([date, dayRecords]) => <section className="record-day" key={date}><div className="day-label"><b>{date}</b><span>{dayRecords.length}件</span></div><div className="surface-panel record-day-list">{dayRecords.map((record) => <RecordRow key={record.id} record={record} onClick={() => onOpen(record.id)}/>)}</div></section>)}{!visible.length && <EmptyState title={period === "week" ? "直近7日間の記録はありません" : "該当する記録がありません"} text={period === "week" ? "過去の記録は「全期間」で確認できます。" : "検索条件を変えるか、新しい記録を追加してください。"} action={period === "week" ? <Button onClick={() => setPeriod("all")}>全期間を見る</Button> : <Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/>}</div></>;
 }
 
 function RecordForm({ record, tanks, preferredTank, preferredKind, onSave, onCancel }: { record?: AquariumRecord; tanks: Tank[]; preferredTank: string; preferredKind: RecordKind; onSave: (record: AquariumRecord) => void; onCancel: () => void }) {
@@ -435,7 +528,7 @@ function RecordForm({ record, tanks, preferredTank, preferredKind, onSave, onCan
   const [tankId, setTankId] = useState(record?.tankId ?? preferredTank ?? tanks[0]?.id ?? "");
   const [title, setTitle] = useState(record?.title ?? ""); const [detail, setDetail] = useState(record?.detail ?? ""); const [date, setDate] = useState(dateInput(record?.date));
   const [temperature, setTemperature] = useState(record?.temperature?.toString() ?? ""); const [ph, setPh] = useState(record?.ph?.toString() ?? ""); const [ammonia, setAmmonia] = useState(record?.ammonia?.toString() ?? ""); const [nitrite, setNitrite] = useState(record?.nitrite?.toString() ?? ""); const [nitrate, setNitrate] = useState(record?.nitrate?.toString() ?? "");
-  const [mood, setMood] = useState<AquariumRecord["mood"]>(record?.mood ?? "元気"); const [error, setError] = useState("");
+  const [mood, setMood] = useState<AquariumRecord["mood"]>(record?.mood); const [error, setError] = useState("");
   const [photo, setPhoto] = useState(record?.photo ?? "");
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -445,22 +538,23 @@ function RecordForm({ record, tanks, preferredTank, preferredKind, onSave, onCan
     const numeric = (value: string) => value.trim() === "" ? undefined : Number(value);
     onSave({ id: record?.id ?? uid("record"), tankId, kind, title: chosenTitle, detail: detail.trim(), date: timestamp, temperature: numeric(temperature), ph: numeric(ph), ammonia: numeric(ammonia), nitrite: numeric(nitrite), nitrate: numeric(nitrate), mood, createdAt: record?.createdAt ?? timestamp, updatedAt: new Date().toISOString(), photo });
   }
-  return <><PageHeading eyebrow="水槽の記録" title={record ? "記録を編集" : "水槽の記録を追加"} description="最初は観察したことを一言書くだけで大丈夫です。数値は測ったときだけ入力します。"/><div className="beginner-tip record-guide"><b>何を選べばいい？</b><span>迷ったら「観察」を選びます。水温やpHなどを測ったときは「水質測定」を選んで、分かる項目だけ入力してください。</span></div><form className="surface-panel editor-form" onSubmit={submit}><div className="editor-grid">
+
+  return <><PageHeading eyebrow="水槽の記録" title={record ? "記録を編集" : "水槽の記録を追加"} description="メモを一言入力するだけで記録できます。記録の種類は必要なときだけ変更してください。"/><form className="surface-panel editor-form" onSubmit={submit}><div className="editor-grid">
     <label className="field">対象の水槽 <select value={tankId} onChange={(e) => setTankId(e.target.value)} required>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-    <label className="field">記録の種類 <select value={kind} onChange={(e) => setKind(e.target.value as RecordKind)}>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small className="field-hint">迷ったら「観察」を選べば大丈夫です。</small></label>
+    <details className="field-group wide record-type-options"><summary>記録の種類を変更（任意） <span>現在は「{kindLabels[kind]}」として保存します</span></summary><label className="field">記録の種類 <select value={kind} onChange={(e) => setKind(e.target.value as RecordKind)}>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></details>
     <label className="field">記録日時 <input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} required/></label>
     <label className="field">タイトル（任意） <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kindLabels[kind]} maxLength={70}/></label>
     {kind === "measurement" && <div className="field-group wide"><p className="field-group-label">水質・環境測定 <span>測定した項目だけ入力してください</span></p><div className="measurement-inputs"><label className="field">水温 (°C)<input type="number" step="0.1" value={temperature} onChange={(e) => setTemperature(e.target.value)} placeholder="25.8"/></label><label className="field">pH<input type="number" step="0.1" min="0" max="14" value={ph} onChange={(e) => setPh(e.target.value)} placeholder="6.8"/></label><label className="field">アンモニア (mg/L)<input type="number" step="0.01" value={ammonia} onChange={(e) => setAmmonia(e.target.value)} placeholder="0"/></label><label className="field">亜硝酸 (mg/L)<input type="number" step="0.01" value={nitrite} onChange={(e) => setNitrite(e.target.value)} placeholder="0"/></label><label className="field">硝酸塩 (mg/L)<input type="number" step="1" value={nitrate} onChange={(e) => setNitrate(e.target.value)} placeholder="12"/></label></div></div>}
-    <label className="field">生体の様子 <select value={mood} onChange={(e) => setMood(e.target.value as AquariumRecord["mood"])}><option>元気</option><option>少し気になる</option><option>要観察</option></select></label>
-    <label className="field wide">メモ <textarea rows={4} value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="変化、気づいたこと、作業内容など"/></label>
+    <details className="field-group wide record-type-options"><summary>生体の様子を記録（任意）</summary><label className="field">生体の様子 <select value={mood ?? ""} onChange={(e) => setMood((e.target.value || undefined) as AquariumRecord["mood"])}><option value="">記録しない</option><option>元気</option><option>少し気になる</option><option>要観察</option></select></label></details>
+    <label className="field wide">メモ <textarea rows={4} value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="例：餌をあげた／水換えをした／魚が元気に泳いでいた"/></label>
     <label className="field wide">写真を添付 <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) void imageToData(file).then(setPhoto).catch((reason: Error) => setError(reason.message)); }}/>{photo && <img className="upload-preview" src={photo} alt="添付写真プレビュー"/>}<small className="field-hint">画像は縮小してこのブラウザに保存します（最大8MB）。</small></label>
-  </div>{error && <p className="form-error">{error}</p>}<p className="history-note">記録日時や数値は、分かる範囲で入力できます。タイトルは空欄でも保存できます。</p><div className="form-footer"><span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">{record ? "変更を保存" : "記録を保存"}</Button></div></form></>;
+  </div>{error && <p className="form-error">{error}</p>}<p className="history-note">種類を選ばなくても「観察」として保存できます。タイトル・数値・生体の様子は空欄で大丈夫です。</p><div className="form-footer"><span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">{record ? "変更を保存" : "記録を保存"}</Button></div></form></>;
 }
 
 function RecordDetail({ record, tank, onBack, onEdit, onDelete }: { record?: AquariumRecord; tank?: Tank; onBack: () => void; onEdit: () => void; onDelete: () => void }) {
   if (!record) return <EmptyState title="記録が見つかりません" text="この記録は削除されたか、存在しません。" action={<Button onClick={onBack}>記録一覧へ戻る</Button>}/>;
   const values: Array<[string, string]> = [["水温", record.temperature == null ? "—" : `${record.temperature} °C`], ["pH", record.ph?.toString() ?? "—"], ["アンモニア", record.ammonia == null ? "—" : `${record.ammonia} mg/L`], ["亜硝酸", record.nitrite == null ? "—" : `${record.nitrite} mg/L`], ["硝酸塩", record.nitrate == null ? "—" : `${record.nitrate} mg/L`]];
-  return <><PageHeading eyebrow="RECORD DETAIL · F-11" title={record.title} description={`${tank?.name ?? "水槽未登録"} · ${dateTime(record.date)}`} action={<div className="heading-actions"><Button variant="danger" onClick={onDelete}>削除</Button><Button variant="primary" onClick={onEdit}>編集する</Button></div>}/><div className="detail-layout"><article className="surface-panel detail-card"><div className="detail-kind"><span className={`record-kind kind-${record.kind}`}>⌁</span><span>{kindLabels[record.kind]}</span><span className="detail-mood">生体の様子：{record.mood ?? "未記録"}</span></div>{record.kind === "measurement" && <div className="detail-measures">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div>}<div className="detail-description"><span>メモ</span><p>{record.detail || "メモはありません。"}</p></div>{record.photo && <img className="record-photo" src={record.photo} alt="記録に添付された写真"/>}<div className="detail-dates"><span>登録 {dateTime(record.createdAt)}</span><span>更新 {dateTime(record.updatedAt)}</span></div></article><aside className="surface-panel detail-side"><p className="eyebrow">TANK CONTEXT</p><h3>{tank?.name ?? "水槽情報なし"}</h3>{tank && <><TankArt tank={tank}/><Fact label="サイズ" value={tank.size}/><Fact label="生体" value={tank.livestock}/></>}<Button className="full-button" onClick={onBack}>記録一覧へ戻る</Button></aside></div></>;
+  return <><PageHeading eyebrow="RECORD DETAIL · F-11" title={record.title} description={`${tank?.name ?? "水槽未登録"} · ${dateTime(record.date)}`} action={<div className="heading-actions"><Button variant="danger" onClick={onDelete}>削除</Button><Button variant="primary" onClick={onEdit}>編集する</Button></div>}/><div className="detail-layout"><article className="surface-panel detail-card"><div className="detail-kind"><span className={`record-kind kind-${record.kind}`}>⌁</span><span>{kindLabels[record.kind]}</span><span className="detail-mood">生体の様子：{record.mood ?? "未記録"}</span></div>{record.kind === "measurement" && <div className="detail-measures">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div>}<div className="detail-description"><span>メモ</span><p>{record.detail || "メモはありません。"}</p></div>{record.photo && <img className="record-photo" src={record.photo} alt="記録に添付された写真"/>}<div className="detail-dates"><span>登録 {dateTime(record.createdAt)}</span><span>更新 {dateTime(record.updatedAt)}</span></div></article><aside className="surface-panel detail-side"><p className="eyebrow">TANK CONTEXT</p><h3>{tank?.name ?? "水槽情報なし"}</h3>{tank && <><TankArt tank={tank}/><Fact label="寸法" value={tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "未登録"}/><Fact label="水量（概算）" value={tank.volume ? `約${tank.volume} L` : "未登録"}/><Fact label="生体" value={tank.livestock}/></>}<Button className="full-button" onClick={onBack}>記録一覧へ戻る</Button></aside></div></>;
 }
 
 function AIChat({ tank, tanks, records, messages, memory, onSend, onMemorySave, onClearHistory, onTankChange }: { tank?: Tank; tanks: Tank[]; records: AquariumRecord[]; messages: ChatMessage[]; memory: string; onSend: (text: string) => void; onMemorySave: (tankId: string, note: string) => void; onClearHistory: (tankId: string) => void; onTankChange: (id: string) => void }) {
@@ -472,7 +566,7 @@ function AIChat({ tank, tanks, records, messages, memory, onSend, onMemorySave, 
   return <>
     <PageHeading eyebrow="水槽の相談" title="AIに相談する" description="会話履歴と水槽メモを、このブラウザに水槽ごとに保存します。" action={<div className="heading-actions"><select className="tank-select" value={tank?.id ?? ""} onChange={(e) => onTankChange(e.target.value)}>{tanks.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><Button disabled={!messages.length} onClick={() => { if (tank && window.confirm(`「${tank.name}」の会話履歴を削除しますか？`)) onClearHistory(tank.id); }}>履歴を削除</Button></div>}/>
     <div className="chat-layout">
-      <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>質問と水槽情報はGitHub Codespaceへ送られ、そこで処理されます。外部AIサービスには送信しません。会話履歴と水槽メモはこのブラウザーに保存されます。</p></div><i>AI</i></div>
+      <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>質問と水槽情報はAIの回答生成に利用されます。会話履歴と水槽メモはこのブラウザーに保存されます。</p></div><i>AI</i></div>
       <div className="chat-window">
         <div className="chat-context">{tank ? <TankArt tank={tank}/> : <div className="chat-no-tank">水槽未登録</div>}<div><span className="eyebrow">相談する水槽</span><b>{tank?.name ?? "水槽未選択"}</b><small>{records.length}件の記録 · 会話 {messages.length}件</small></div></div>
         {tank && <details className="chat-memory" open={Boolean(memory)}><summary>この水槽について覚えておくメモ {memory ? "・登録済み" : "・未登録"}</summary><p>魚の種類や気になっていることなど、次の相談でも確認したい内容を記入します。</p><textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} maxLength={1200} placeholder="例：メダカを飼育中。最近、餌を食べる量が少し減った気がする。"/><div className="chat-memory-footer"><small>{memoryDraft.length}/1200文字 · この水槽だけに保存</small><Button variant="primary" onClick={() => onMemorySave(tank.id, memoryDraft.trim())}>メモを保存</Button></div></details>}
@@ -499,32 +593,31 @@ function DataCharts({ tanks, tank, records, onTankChange, range, setRange, onAdd
   return <><PageHeading eyebrow="WATER PARAMETERS · F-13" title="データを見る" description="測定値の推移と管理記録を重ねて、変化の前後を比べます。" action={<select className="tank-select" value={tank?.id ?? ""} onChange={(e) => onTankChange(e.target.value)}>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}/><div className="chart-controls"><div className="segmented">{([7, 30] as const).map((days) => <button key={days} className={range === days ? "active" : ""} onClick={() => setRange(days)}>{days}日間</button>)}</div><div className="segmented">{(["temperature", "ph", "nitrate"] as const).map((key) => <button key={key} className={metric === key ? "active" : ""} onClick={() => setMetric(key)}>{labels[key][0]}</button>)}</div></div><div className="chart-grid"><section className="surface-panel chart-panel"><div className="chart-title"><div><p className="eyebrow">{tank?.name ?? "水槽"} · {range} DAYS</p><h2>{labels[metric][0]}の推移 <small>{labels[metric][1]}</small></h2></div><span className="chart-range">適正目安 {labels[metric][2]}</span></div>{series.length > 1 ? <div className="chart-wrap"><svg style={{ color: labels[metric][3] }} viewBox="0 0 680 220" role="img" aria-label={`${labels[metric][0]}の測定グラフ`}><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity=".2"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></linearGradient></defs><line x1="42" y1="35" x2="638" y2="35" className="gridline"/><line x1="42" y1="100" x2="638" y2="100" className="gridline"/><line x1="42" y1="170" x2="638" y2="170" className="gridline"/><polygon points={`42,180 ${points} 638,180`} fill="url(#chart-fill)"/><polyline points={points} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/><text x="5" y="40">{high.toFixed(1)}</text><text x="5" y="105">{((high + low) / 2).toFixed(1)}</text><text x="5" y="175">{low.toFixed(1)}</text>{series.map((item, i) => <g key={item.id}><circle cx={values.length < 2 ? 340 : 42 + i * (596 / (values.length - 1))} cy={170 - ((values[i] - low) / (high - low)) * 135} r="4"/><text x={values.length < 2 ? 330 : 42 + i * (596 / (values.length - 1)) - 13} y="205">{shortDate(item.date)}</text></g>)}</svg></div> : <EmptyState title="グラフに表示する測定値が足りません" text="同じ項目を2回以上記録すると、推移を表示します。" action={<Button variant="primary" onClick={onAdd}>＋ 測定を記録</Button>}/>}<div className="chart-legend"><span><i/> {labels[metric][0]}</span><span><i className="legend-care"/> 管理記録</span><small>{series.length}件の測定値</small></div></section><aside className="chart-side"><section className="surface-panel"><p className="eyebrow">RECENT MEASUREMENTS</p><h3>測定履歴</h3>{series.slice().reverse().slice(0, 6).map((record) => <div className="reading-row" key={record.id}><span>{shortDate(record.date)}</span><b>{record[metric]} {labels[metric][1]}</b><i>測定</i></div>)}{!series.length && <p className="muted-copy">測定記録はありません。</p>}</section><div className="care-correlation"><span>↗</span><b>変化の前後を確認</b><p>測定値と水換え・清掃などの記録を、同じ日付で振り返ってみましょう。</p><button onClick={onAdd}>測定を追加 <i>→</i></button></div></aside></div></>;
 }
 
-function Insights({ tank, records, data, claims, onMission, onAddRecord }: { tank?: Tank; records: AquariumRecord[]; data: AppData; claims: string[]; onMission: (key: string, xp: number) => void; onAddRecord: () => void }) {
-  const todayRecords = records.filter((item) => new Date(item.date).toLocaleDateString("sv-SE") === todayKey());
-  const tasks = [
-    { key: "daily-measurement", title: "水質を記録する", hint: "水温やpHを測って、今日の状態を残す", xp: 15, done: todayRecords.some((item) => item.kind === "measurement") },
-    { key: "daily-observation", title: "生体の様子を観察", hint: "食欲や泳ぎ方などの変化をメモする", xp: 10, done: todayRecords.some((item) => item.kind === "observation") },
-    { key: "review-records", title: "記録を振り返る", hint: "過去の記録を開いて変化を見つける", xp: 5, done: records.length >= 3 },
-  ];
-  const total = records.length; const measurementCount = records.filter((item) => item.kind === "measurement").length;
-  const observedDays = new Set(records.filter((item) => item.kind === "observation").map((item) => new Date(item.date).toLocaleDateString("sv-SE")));
-  let streak = 0;
-  for (let offset = 0; offset < 365; offset += 1) { const day = new Date(); day.setDate(day.getDate() - offset); if (!observedDays.has(day.toLocaleDateString("sv-SE"))) break; streak += 1; }
-  const managedDays = tank?.startedAt ? Math.floor((Date.now() - new Date(`${tank.startedAt}T00:00:00`).getTime()) / 86400000) : 0;
-  const badges = [{ title: "はじめての記録", desc: "最初の記録を残す", done: total > 0 }, { title: "記録10回", desc: "水槽の変化を10回記録", done: total >= 10 }, { title: "水質ノート", desc: "水質測定を10回記録", done: measurementCount >= 10 }, { title: "観察の習慣", desc: "生体観察を7日分記録", done: streak >= 7 }, { title: "水槽管理100日", desc: "水槽立ち上げから100日", done: managedDays >= 100 }];
-  const recentMeasurement = records.find((item) => item.kind === "measurement");
-  return <><PageHeading eyebrow="INSIGHT & MISSIONS · F-14" title="分析と気づき" description={`${tank?.name ?? "水槽"}の記録を振り返り、次に確認することを整理します。`}/><div className="insight-summary surface-panel"><div className="summary-copy"><span className="insight-seal">✳</span><p className="eyebrow">RECORD BASED SUMMARY · DEMO</p><h2>記録を続けることが、<br/><em>変化に気づく近道。</em></h2><p>{recentMeasurement ? `直近は水温 ${recentMeasurement.temperature ?? "—"}°C、pH ${recentMeasurement.ph ?? "—"}、硝酸塩 ${recentMeasurement.nitrate ?? "—"} mg/L。記録した数値の範囲を振り返り、気になる変化があれば同じ時間帯に再測定してみてください。` : "測定記録がまだありません。まずは水温やpHを記録すると、次回から変化を比較できます。"}</p><small>AI連携は未設定です。この内容は保存済みデータから作成したデモ表示です。</small></div><div className="summary-score"><span>YOUR JOURNEY</span><b>LV.{data.user.level}</b><small>{data.user.xp} EXP</small><div className="level-track"><i style={{width:`${data.user.xp % 100}%`}}/></div><button onClick={onAddRecord}>測定・観察を記録 <i>→</i></button></div></div><div className="insight-columns"><section className="surface-panel mission-list"><div className="panel-title-row"><div><p className="eyebrow">DAILY DISCOVERY</p><h2>今日のミッション</h2></div><span className="mission-count">{tasks.filter((task) => task.done).length}/{tasks.length} 完了</span></div>{tasks.map((task) => { const claimKey = `${todayKey()}-${task.key}`; const claimed = claims.includes(claimKey); return <div className={`mission-row ${task.done ? "mission-done" : ""}`} key={task.key}><span className="mission-check">{task.done ? "✓" : "○"}</span><div><b>{task.title}</b><small>{task.hint}</small></div>{task.done && !claimed ? <Button onClick={() => onMission(task.key, task.xp)}>受け取る +{task.xp} XP</Button> : <span className="mission-reward">{claimed ? "受取済み" : `+${task.xp} XP`}</span>}</div>; })}<p className="fair-play-note">経験値は観察と記録で獲得できます。必要のない水換えや餌やりを促すミッションはありません。</p></section><section className="surface-panel badge-panel"><div className="panel-title-row"><div><p className="eyebrow">COLLECTION</p><h2>実績バッジ</h2></div><span className="mission-count">{badges.filter((badge) => badge.done).length}/{badges.length}</span></div><div className="badge-grid">{badges.map((badge) => <div className={`badge-item ${badge.done ? "unlocked" : ""}`} key={badge.title}><span>{badge.done ? "✦" : "◇"}</span><b>{badge.title}</b><small>{badge.desc}</small>{badge.done && <i>UNLOCKED</i>}</div>)}</div></section></div></>;
+function Insights({ tank, records, onAddRecord }: { tank?: Tank; records: AquariumRecord[]; onAddRecord: () => void }) {
+  const measurements = records.filter((item) => item.kind === "measurement");
+  const observations = records.filter((item) => item.kind === "observation");
+  const recentMeasurement = measurements[0];
+  const latestObservation = observations[0];
+  const kinds = ["measurement", "observation", "feeding", "water", "care", "note"] as const;
+  return <><PageHeading eyebrow="RECORD SUMMARY · F-14" title="記録の振り返り" description={`${tank?.name ?? "水槽"}の記録と測定値を確認します。`}/><div className="insight-summary surface-panel"><div className="summary-copy"><span className="insight-seal">⌁</span><p className="eyebrow">水槽の記録</p><h2>記録から、<br/><em>変化を振り返る。</em></h2><p>{recentMeasurement ? `直近の測定は水温 ${recentMeasurement.temperature ?? "—"}°C、pH ${recentMeasurement.ph ?? "—"}、硝酸塩 ${recentMeasurement.nitrate ?? "—"} mg/L です。以前の測定値や管理記録とあわせてご確認ください。` : "測定記録はまだありません。水温やpHを測定して記録すると、次回以降に変化を比べられます。"}</p><small>記録された内容をもとに表示しています。</small></div><div className="summary-score"><span>記録件数</span><b>{records.length}</b><small>件</small><button onClick={onAddRecord}>記録を追加 <i>→</i></button></div></div><div className="insight-columns"><section className="surface-panel mission-list"><div className="panel-title-row"><div><p className="eyebrow">RECORDS</p><h2>記録の内訳</h2></div></div>{kinds.map((kind) => <div className="mission-row" key={kind}><span className="mission-check">{kind === "measurement" ? "⌁" : "·"}</span><div><b>{kindLabels[kind]}</b></div><span className="mission-reward">{records.filter((item) => item.kind === kind).length}件</span></div>)}<p className="muted-copy">{latestObservation ? `直近の観察：${shortDate(latestObservation.date)} · ${latestObservation.title}` : "観察記録はまだありません。"}</p></section><section className="surface-panel badge-panel"><div className="panel-title-row"><div><p className="eyebrow">MEASUREMENTS</p><h2>最近の測定</h2></div><span className="mission-count">{measurements.length}件</span></div>{measurements.slice(0, 5).map((item) => <div className="reading-row" key={item.id}><span>{shortDate(item.date)}</span><b>{item.temperature ?? "—"}°C · pH {item.ph ?? "—"}</b><i>測定</i></div>)}{!measurements.length && <p className="muted-copy">測定記録はありません。</p>}</section></div></>;
 }
 
-function Settings({ onAccount, onLogout, onReset }: { onAccount: () => void; onLogout: () => void; onReset: () => void }) {
+function Settings({ onAccount, onReset }: { onAccount: () => void; onReset: () => void }) {
   const [notifications, setNotifications] = useState(() => localStorage.getItem("aquma-notifications-v1") !== "off");
   const [units, setUnits] = useState(() => localStorage.getItem("aquma-units-v1") || "metric");
   function toggleNotifications(value: boolean) { setNotifications(value); localStorage.setItem("aquma-notifications-v1", value ? "on" : "off"); }
-  return <><PageHeading eyebrow="PREFERENCES · F-15" title="設定" description="AQUMAの表示やアカウントを管理します。"/><div className="settings-layout"><section className="surface-panel settings-group"><p className="eyebrow">PREFERENCES</p><h2>アプリの設定</h2><button className="settings-row" onClick={onAccount}><span><b>アカウント情報</b><small>名前、メールアドレスを編集</small></span><i>→</i></button><div className="settings-row"><span><b>お知らせ</b><small>ミッションや記録のリマインド表示</small></span><label className="switch"><input type="checkbox" checked={notifications} onChange={(e) => toggleNotifications(e.target.checked)}/><i/></label></div><label className="settings-row"><span><b>単位</b><small>水槽サイズ・測定値の単位表示</small></span><select value={units} onChange={(e) => { setUnits(e.target.value); localStorage.setItem("aquma-units-v1", e.target.value); }}><option value="metric">メートル法</option><option value="imperial">ヤード・ポンド法</option></select></label><div className="settings-row"><span><b>データ保存</b><small>このブラウザのローカルストレージ</small></span><span className="storage-status"><i/> 有効</span></div></section><section className="surface-panel settings-group"><p className="eyebrow">ABOUT AQUMA</p><h2>このアプリについて</h2><div className="about-copy"><Brand/><p>水槽の記録から、変化の理由を見つける。</p><small>バージョン 0.1.0 · ローカルデモ</small><p>ログイン、AI相談、通知、データは外部サービスに接続していません。水槽・記録はこのブラウザ内に保存されます。</p></div><button className="settings-row danger-row" onClick={onReset}><span><b>サンプルデータに戻す</b><small>現在のローカルデータを初期状態に置き換える</small></span><i>↻</i></button><button className="settings-row danger-row" onClick={onLogout}><span><b>ログアウト</b><small>デモセッションを終了します</small></span><i>↗</i></button></section></div></>;
+  return <><PageHeading eyebrow="PREFERENCES · F-15" title="設定" description="AQUMAの表示やアカウントを管理します。"/><div className="settings-layout"><section className="surface-panel settings-group"><p className="eyebrow">PREFERENCES</p><h2>アプリの設定</h2><button className="settings-row" onClick={onAccount}><span><b>アカウント情報</b><small>名前、メールアドレスを編集</small></span><i>→</i></button><div className="settings-row"><span><b>お知らせ</b><small>記録に関するお知らせ</small></span><label className="switch"><input type="checkbox" checked={notifications} onChange={(e) => toggleNotifications(e.target.checked)}/><i/></label></div><label className="settings-row"><span><b>単位</b><small>水槽寸法・測定値の単位表示</small></span><select value={units} onChange={(e) => { setUnits(e.target.value); localStorage.setItem("aquma-units-v1", e.target.value); }}><option value="metric">メートル法</option><option value="imperial">ヤード・ポンド法</option></select></label><div className="settings-row"><span><b>データ保存</b><small>このブラウザーに保存</small></span><span className="storage-status"><i/> ローカル保存</span></div></section><section className="surface-panel settings-group"><p className="eyebrow">ABOUT AQUMA</p><h2>このアプリについて</h2><div className="about-copy"><Brand/><p>水槽の記録から、変化の理由を見つける。</p><small>バージョン 0.1.0</small><p>水槽と記録はこのブラウザーに保存します。AI相談は別途Ollamaの接続が必要です。</p></div><button className="settings-row danger-row" onClick={onReset}><span><b>サンプルデータに戻す</b><small>現在のローカルデータを初期状態に置き換える</small></span><i>↻</i></button></section></div></>;
 }
 
-function Account({ profile, onSave, onLogout, onTitle }: { profile: AppData["user"]; onSave: (name: string, email: string) => void; onLogout: () => void; onTitle: () => void }) {
+function Account({ profile, onSave, onTitle }: { profile: AppData["user"]; onSave: (name: string, email: string) => void; onTitle: () => void }) {
   const [name, setName] = useState(profile.name); const [email, setEmail] = useState(profile.email); const [saved, setSaved] = useState(false);
-  function submit(event: FormEvent) { event.preventDefault(); if (!name.trim() || !email.includes("@")) return; onSave(name.trim(), email.trim()); setSaved(true); }
-  return <><PageHeading eyebrow="PROFILE · F-16" title="アカウント情報" description="AQUMAのプロフィールを更新します。"/><form className="surface-panel account-card" onSubmit={submit}><div className="account-banner"><span className="account-avatar">{profile.name.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">AQUARIUM KEEPER · LEVEL {profile.level}</p><h2>{profile.name}</h2><span>Since {new Date(profile.createdAt).toLocaleDateString("ja-JP", { year: "numeric", month: "long" })}</span></div></div><div className="editor-grid"><label className="field">表示名<input value={name} onChange={(e) => { setName(e.target.value); setSaved(false); }} maxLength={40} required/></label><label className="field">メールアドレス<input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setSaved(false); }} required/></label></div><div className="account-demo-note"><b>デモアカウント</b><span>認証サービスは設定されていません。メールアドレスとパスワードは外部に送信されません。</span></div><div className="form-footer"><Button type="button" onClick={onLogout}>ログアウト</Button><Button type="button" onClick={onTitle}>タイトル画面へ戻る</Button><span/>{saved && <small className="saved-label">保存しました</small>}<Button variant="primary" type="submit">変更を保存</Button></div></form></>;
+  useEffect(() => { setName(profile.name); setEmail(profile.email); }, [profile.name, profile.email]);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const savedName = name.trim(); const savedEmail = email.trim();
+    if (!savedName || (savedEmail && !savedEmail.includes("@"))) return;
+    onSave(savedName, savedEmail);
+    setName(savedName); setEmail(savedEmail); setSaved(true);
+  }
+  return <><PageHeading eyebrow="PROFILE · F-16" title="アカウント情報" description="AQUMAのプロフィールを更新します。"/><form className="surface-panel account-card" onSubmit={submit}><div className="account-banner"><span className="account-avatar">{profile.name.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">AQUARIUM KEEPER</p><h2>{profile.name}</h2><span>Since {new Date(profile.createdAt).toLocaleDateString("ja-JP", { year: "numeric", month: "long" })}</span></div></div><div className="editor-grid"><label className="field">表示名<input value={name} onChange={(e) => { setName(e.target.value); setSaved(false); }} maxLength={40} required/></label><label className="field">メールアドレス<input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setSaved(false); }}/></label></div><div className="form-footer"><Button type="button" onClick={onTitle}>タイトル画面へ戻る</Button><span/>{saved && <small className="saved-label">保存しました</small>}<Button variant="primary" type="submit">変更を保存</Button></div></form></>;
 }

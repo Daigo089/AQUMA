@@ -9,8 +9,10 @@
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
+    "docx": "^9.16.2",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "write-excel-file": "4.1.1"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",
