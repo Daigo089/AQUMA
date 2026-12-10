@@ -18,7 +18,7 @@ const localAi = {
           response.end(JSON.stringify({ connected: result.ok, model, available: payload.models?.map((item) => item.name) ?? [] }));
           return;
         }
-        if (request.method !== "POST" || !["/api/ai/analyze-tank", "/api/ai/chat"].includes(request.url)) {
+        if (request.method !== "POST" || request.url !== "/api/ai/chat") {
           response.statusCode = 404;
           response.end(JSON.stringify({ error: "Not found" }));
           return;
@@ -28,20 +28,18 @@ const localAi = {
           body += chunk;
           if (body.length > 12_000_000) throw new Error("送信データが大きすぎます。");
         }
-        const input = JSON.parse(body) as { image?: string; message?: string; context?: string };
-        let prompt: string;
-        let images: string[] | undefined;
-        if (request.url === "/api/ai/analyze-tank") {
-          if (!input.image?.startsWith("data:image/")) throw new Error("水槽写真を選択してください。");
-          images = [input.image.split(",", 2)[1] ?? ""];
-          prompt = "あなたは水槽登録の入力補助です。写真に実際に見えるものだけを日本語でJSON候補にしてください。病気診断は禁止。写真だけでは正確に判断できない項目は推測せず空文字にします。水槽の寸法・容量、フィルターの方式や型番、ヒーター設定、魚の正確な匹数、添加剤（バクテリア剤・カルキ抜き等）の商品名や使用状況は写真から決して推測しないでください。形式: {\"style\":\"forest|river|ocean\",\"livestock\":\"写真で確認できる生体の候補。匹数は推測しない\",\"plants\":\"写真で確認できる水草の候補\",\"equipment\":\"見えている機材の候補。種類を断定しない\",\"description\":\"確認が必要なことを短く記載\"}. 不明な項目は空文字。JSON以外は出力しない。";
-        } else {
-          if (!input.message?.trim()) throw new Error("質問を入力してください。");
-          prompt = `あなたはAQUMAの水槽管理相談アシスタントです。原因を断定せず、確認事項と安全な対応候補を簡潔な日本語で答えてください。魚の病気の確定診断や危険な薬剤指示はしないでください。\n水槽情報・記録:\n${(input.context ?? "").slice(0, 7000)}\n質問:\n${input.message.slice(0, 2500)}`;
-        }
+        const input = JSON.parse(body) as { message?: string; context?: string; previousMessages?: unknown };
+        if (!input.message?.trim()) throw new Error("質問を入力してください。");
+        const previousMessages = Array.isArray(input.previousMessages)
+          ? input.previousMessages.slice(-4)
+              .filter((item): item is { role: "user" | "assistant"; content: string } =>
+                (item?.role === "user" || item?.role === "assistant") && typeof item.content === "string")
+              .map(({ role, content }) => ({ role, content: content.slice(0, 360) }))
+          : [];
+        const prompt = `あなたはAQUMAの水槽管理相談アシスタントです。原因を断定せず、確認事項と安全な対応候補を簡潔な日本語で答えてください。魚の病気の確定診断や危険な薬剤指示はしないでください。\n水槽情報・記録:\n${(input.context ?? "").slice(0, 7000)}\n質問:\n${input.message.slice(0, 2500)}`;
         const result = await fetch(`${ollama}/api/chat`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model, stream: false, format: request.url === "/api/ai/analyze-tank" ? "json" : undefined, options: { num_ctx: 4096, num_predict: request.url === "/api/ai/analyze-tank" ? 350 : 700 }, messages: [{ role: "user", content: prompt, ...(images ? { images } : {}) }] }),
+          body: JSON.stringify({ model, stream: false, options: { num_ctx: 4096, num_predict: 700 }, messages: [...previousMessages, { role: "user", content: prompt }] }),
         });
         const payload = await result.json() as { message?: { content?: string }; error?: string };
         if (!result.ok) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
@@ -54,4 +52,22 @@ const localAi = {
   },
 };
 
-export default defineConfig({ plugins: [react(), localAi] });
+const devPort = 5173;
+
+export default defineConfig(({ command, mode }) => {
+  const { CODESPACE_NAME, GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN } = process.env;
+  const codespacesHostname =
+    CODESPACE_NAME && GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
+      ? `${CODESPACE_NAME}-${devPort}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`
+      : undefined;
+
+  return {
+    base: "./",
+    plugins: [react(), ...(command === "serve" && mode === "ollama" ? [localAi] : [])],
+    server: {
+      port: devPort,
+      strictPort: Boolean(codespacesHostname),
+      allowedHosts: codespacesHostname ? [codespacesHostname] : [],
+    },
+  };
+});
