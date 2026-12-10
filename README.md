@@ -27,7 +27,7 @@ AquariumManagerの略。
 
 1. CodespaceのターミナルでOllamaをインストールします（公式手順: https://ollama.com/download）。
 2. ターミナルAで `ollama serve` を起動したままにします。
-3. AI相談で使うモデルを別のターミナルで取得します。 `ollama pull qwen3-vl:2b`
+3. AI相談で使うモデルを取得します: `ollama pull qwen3-vl:2b`
 4. ターミナルBで `npm run dev:ollama` を実行します。
 5. モデル名を変える場合は `AQUMA_OLLAMA_MODEL` を指定します。既定値は `qwen3-vl:2b` です。
 

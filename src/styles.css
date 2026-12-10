@@ -762,6 +762,21 @@ body:has(.calendar-screen),.app-frame:has(.calendar-screen){min-height:0}
 .tank-icon-field{min-width:0;margin:0}
 .tank-icon-field legend{padding:0 5px;color:#17353b;font-size:13px}
 .profile-settings{margin-top:16px}
+.tank-icon-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px;max-height:250px;overflow:auto;padding:3px}
+.tank-icon-options>label{display:grid;justify-items:center;gap:4px;min-width:0;padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:pointer}
+.tank-icon-options>label:has(input:checked){border-color:var(--aqua);box-shadow:0 0 0 2px color-mix(in srgb,var(--aqua) 18%,transparent)}
+.tank-icon-option{display:grid;justify-items:center;gap:4px;color:var(--muted);font-size:11px;text-align:center}
+.tank-icon-illustration{display:inline-block;width:28px;height:28px;flex:none;border-radius:50%;background-image:url("./fish-icon-atlas.png");background-size:500% 500%;background-repeat:no-repeat}
+.tank-icon-symbol{display:inline-grid;width:28px;height:28px;flex:none;place-items:center;border-radius:50%;background:var(--surface-2);font-size:19px;line-height:1}
+.tank-sidebar-thumb.tank-icon-illustration,.tank-sidebar-thumb.tank-icon-symbol{width:34px;height:34px}
+.tank-collection-list{display:grid;gap:6px;padding:8px}
+.tank-collection-item{border-color:var(--line);background:var(--surface)}
+.tank-collection-item:hover{background:var(--surface-2)}
+.record-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+.record-toolbar select{min-width:150px;flex:0 1 auto}
+.record-list-page{display:grid;gap:0;padding:0 14px}
+.record-kind{display:inline-grid;min-width:58px;min-height:28px;place-items:center;border-radius:6px;background:var(--surface-2);color:var(--aqua);font-size:11px}
+@media(max-width:600px){.record-toolbar .search-box{flex:1 1 100%}.record-toolbar select{min-width:0;flex:1}.record-list-page{padding-inline:8px}}
 
 .tank-icon-photo{
   display:inline-block;width:22px;height:22px;flex:none;vertical-align:middle;

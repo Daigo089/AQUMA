@@ -1,4 +1,6 @@
-export type ScreenId = "F-1" | "F-6" | "F-7" | "F-8" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17";
+import type { TankIconId } from "./tankIcons";
+
+export type ScreenId = "F-1" | "F-6" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17";
 
 export type RecordKind = "water" | "care" | "feeding" | "observation" | "measurement" | "note";
 
@@ -9,6 +11,7 @@ export interface Tank {
   name: string;
   nameReading?: string;
   waterType?: TankWaterType;
+  icon?: TankIconId;
   iconPhoto?: string;
   style: "forest" | "river" | "ocean";
   size: string;
