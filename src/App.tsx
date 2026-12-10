@@ -100,7 +100,7 @@ export default function App() {
   const [chatMemories, setChatMemories] = useState<Record<string, string>>(() => loadChatMemories());
   const [chartRange, setChartRange] = useState<7 | 30>(7);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
-  const [calendarTank, setCalendarTank] = useState("all");
+  const [calendarTank, setCalendarTank] = useState("");
   const [filterKind, setFilterKind] = useState<RecordKind | "all">("all");
   const [filterTankId, setFilterTankId] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -146,6 +146,11 @@ export default function App() {
   function openTank(id: string) { setTankId(id); navigate("F-8"); }
   function startTankForm(id = "") { setEditTankId(id); navigate("F-7"); }
   function startRecordForm(id = "", kind: RecordKind = "observation") { setEditRecordId(id); setNewRecordKind(kind); navigate("F-10"); }
+  function openCalendar(id: string) {
+    setCalendarTank(id);
+    setCalendarDate(new Date());
+    navigate("F-17");
+  }
   function viewRecord(id: string) { setRecordId(id); navigate("F-11"); }
   function addRecord(record: AquariumRecord) {
     patchData((current) => ({ ...current, records: [record, ...current.records] }));
@@ -245,9 +250,9 @@ export default function App() {
       <main className={`main-content ${screen === "F-6" ? "tank-collection-screen" : ""} ${screen === "F-8" ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""}`} key={screen}>
         {screen === "F-6" && <TankCollection tanks={sortedTanks} index={collectionIndex % Math.max(sortedTanks.length, 1)} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onInsights={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data}/>}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back("F-6")} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
-        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onRecordWaterQuality={() => startRecordForm("", "measurement")} onEdit={() => startTankForm(tank.id)}/>}
-        {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={setTankId} onCalendar={() => { setCalendarTank(filterTankId); navigate("F-17"); }}/>}
-        {screen === "F-17" && <RecordCalendar records={allRecords} tanks={sortedTanks} selectedDate={calendarDate} onDateChange={setCalendarDate} selectedTank={calendarTank} onTankChange={setCalendarTank} onOpen={viewRecord} onBack={() => back("F-9")}/>}
+        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onRecordWaterQuality={() => startRecordForm("", "measurement")} onCalendar={() => openCalendar(tank.id)} onEdit={() => startTankForm(tank.id)}/>}
+        {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={setTankId} onCalendar={() => openCalendar(filterTankId === "all" ? tank?.id ?? "" : filterTankId)}/>}
+        {screen === "F-17" && <RecordCalendar records={allRecords} tanks={sortedTanks} selectedDate={calendarDate} onDateChange={setCalendarDate} selectedTank={sortedTanks.find(({ id }) => id === calendarTank)?.id ?? sortedTanks[0]?.id ?? ""} onTankChange={setCalendarTank} onOpen={viewRecord} onBack={() => back("F-9")} backLabel={history.at(-1) === "F-8" ? "水槽へ戻る" : "記録一覧へ戻る"}/>}
         {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else addRecord(record); }} onCancel={() => back("F-9")}/>}
         {screen === "F-11" && <RecordDetail record={data.records.find((item) => item.id === recordId)} tank={data.tanks.find((item) => item.id === data.records.find((entry) => entry.id === recordId)?.tankId)} onBack={() => back("F-9")} onEdit={() => startRecordForm(recordId)} onDelete={() => deleteRecord(recordId)}/>}
         {screen === "F-12" && <AIChat tank={tank} records={records} messages={chatHistory[tank?.id ?? ""] ?? []} memory={chatMemories[tank?.id ?? ""] ?? ""} onSend={sendChat} chatStatus={chatStatus} chatError={chatError} onMemorySave={saveTankMemory} onClearHistory={clearTankChat} onTankChange={setTankId} tanks={data.tanks}/>}
@@ -323,7 +328,7 @@ function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onIns
 function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) { return <div className="metric"><span>{label}</span><strong>{value}<small>{unit}</small></strong></div>; }
 function EmptyState({ title, text, action }: { title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><span>◌</span><h3>{title}</h3><p>{text}</p>{action}</div>; }
 
-function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRecord, onSaveMemo, onRecordWaterQuality, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; chatStatus: string; chatError: string; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onRecordWaterQuality: () => void; onEdit: () => void }) {
+function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRecord, onSaveMemo, onRecordWaterQuality, onCalendar, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; chatStatus: string; chatError: string; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onRecordWaterQuality: () => void; onCalendar: () => void; onEdit: () => void }) {
   const [memoOpen, setMemoOpen] = useState(false);
   const dimensions = tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "寸法未登録";
   const quickKinds: RecordKind[] = ["feeding", "care", "measurement", "water"];
@@ -333,8 +338,7 @@ function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRe
     <div className="tank-home-layout">
       <div className="tank-home-main">
         <TankArt tank={tank} className="tank-home-art"/>
-
-
+        <Button className="tank-calendar-button" onClick={onCalendar}>記録カレンダー</Button>
       </div>
       <aside className="tank-home-aside">
         <section className="surface-panel tank-quick-actions">
@@ -558,6 +562,7 @@ const calendarKinds = [
   { kind: "feeding", label: "餌やり", short: "餌" },
   { kind: "care", label: "メンテナンス", short: "整備" },
   { kind: "measurement", label: "水質測定", short: "水質" },
+  { kind: "note", label: "メモ", short: "メモ" },
 ] as const;
 
 const calendarWeekdays = ["日", "月", "火", "水", "木", "金", "土"];
@@ -566,7 +571,7 @@ function dayKey(date: Date) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
-function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTank, onTankChange, onOpen, onBack }: {
+function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTank, onTankChange, onOpen, onBack, backLabel }: {
   records: AquariumRecord[];
   tanks: Tank[];
   selectedDate: Date;
@@ -575,6 +580,7 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
   onTankChange: (id: string) => void;
   onOpen: (id: string) => void;
   onBack: () => void;
+  backLabel: string;
 }) {
   const year = selectedDate.getFullYear();
   const month = selectedDate.getMonth();
@@ -582,11 +588,12 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
   const days = new Date(year, month + 1, 0).getDate();
   const todayKey = dayKey(new Date());
   const selectedKey = dayKey(selectedDate);
-  const tankNames = new Map(tanks.map(({ id, name }) => [id, name]));
+  const dayDetails = useRef<HTMLElement>(null);
+  const currentTank = tanks.find(({ id }) => id === selectedTank);
   const recordsByDay = new Map<string, AquariumRecord[]>();
 
   for (const record of records) {
-    if (selectedTank !== "all" && record.tankId !== selectedTank) continue;
+    if (record.tankId !== selectedTank) continue;
     if (!calendarKinds.some(({ kind }) => record.kind === kind)) continue;
     const date = new Date(record.date);
     if (date.getFullYear() !== year || date.getMonth() !== month) continue;
@@ -596,11 +603,12 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
     else recordsByDay.set(key, [record]);
   }
 
-  const selectedRecords = recordsByDay.get(selectedKey) ?? [];
+  const selectedRecords = [...(recordsByDay.get(selectedKey) ?? [])]
+    .sort((first, second) => new Date(first.date).getTime() - new Date(second.date).getTime());
   const selectedLabel = selectedDate.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" });
 
   return <>
-    <PageHeading eyebrow="水槽の記録" title="記録カレンダー" action={<Button onClick={onBack}>記録一覧へ戻る</Button>}/>
+    <PageHeading eyebrow="水槽の記録" title="記録カレンダー" description={currentTank?.name} action={<Button onClick={onBack}>{backLabel}</Button>}/>
     <section className="surface-panel record-calendar">
       <div className="calendar-toolbar">
         <div className="calendar-month-controls">
@@ -609,8 +617,8 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
           <Button onClick={() => onDateChange(new Date(year, month + 1, 1))} aria-label="次の月">›</Button>
           <Button onClick={() => onDateChange(new Date())}>今日</Button>
         </div>
-        <select className="tank-select" aria-label="表示する水槽" value={selectedTank} onChange={(event) => onTankChange(event.target.value)}>
-          <option value="all">すべての水槽</option>
+        <select className="tank-select" aria-label="表示する水槽" disabled={!tanks.length} value={selectedTank} onChange={(event) => onTankChange(event.target.value)}>
+          {!tanks.length && <option value="">登録された水槽がありません</option>}
           {tanks.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </div>
@@ -629,7 +637,10 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
           })).filter(({ count }) => count > 0);
           const label = [`${month + 1}月${index + 1}日`, ...tags.map(({ label, count }) => `${label}${count}件`)].join("、");
 
-          return <button key={key} type="button" className="calendar-day" onClick={() => onDateChange(date)}
+          return <button key={key} type="button" className="calendar-day" onClick={() => {
+            onDateChange(date);
+            dayDetails.current?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
+          }}
             aria-label={label} aria-pressed={key === selectedKey} aria-current={key === todayKey ? "date" : undefined}>
             <span className="calendar-date-number">{index + 1}</span>
             <span className="calendar-day-tags" aria-hidden="true">
@@ -639,13 +650,22 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTa
         })}
       </div>
     </section>
-    <section className="surface-panel calendar-selection" aria-label="選択した日の記録">
+    <section ref={dayDetails} className="surface-panel calendar-selection" aria-label="選択した日の記録">
       <h2>{selectedLabel}の記録</h2>
       {selectedRecords.length === 0 && <p className="muted-copy">この日の記録はありません。</p>}
-      {selectedRecords.map((record) => <div className="calendar-record" key={record.id}>
-        <RecordRow record={record} onClick={() => onOpen(record.id)}/>
-        {selectedTank === "all" && <small>{tankNames.get(record.tankId) ?? "削除済みの水槽"}</small>}
-      </div>)}
+      {selectedRecords.map((record) => {
+        const category = calendarKinds.find(({ kind }) => kind === record.kind);
+        const time = new Date(record.date).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+        return <button type="button" className="calendar-record" key={record.id} onClick={() => onOpen(record.id)}>
+          <time dateTime={record.date}>{time}</time>
+          <span className="calendar-record-copy">
+            <span className={`calendar-tag calendar-${record.kind}`}>{category?.label}</span>
+            {record.title !== kindLabels[record.kind] && <b>{record.title}</b>}
+            {record.kind === "note" && record.detail && <span className="calendar-note-text">{record.detail}</span>}
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>;
+      })}
     </section>
   </>;
 }

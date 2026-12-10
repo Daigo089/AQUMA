@@ -635,13 +635,27 @@ summary:active {
 .calendar-care{color:#bce9c5;background:#254d42}
 .calendar-measurement{color:#e6cfff;background:#49365f}
 .calendar-selection h2{margin-bottom:10px}
-.calendar-record{margin-top:5px}
-.calendar-record>small{display:block;padding:2px 10px;color:#a4bfc1;font-size:11px}
+.calendar-note{color:#f7d6b9;background:#573d37}
+.calendar-record{
+  display:grid;width:100%;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:12px;
+  margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:6px;
+  background:#0d2838;color:#e1eeeb;text-align:left;cursor:pointer;
+}
+.calendar-record:hover{background:#1a4652}
+.calendar-record time{font-size:14px;font-variant-numeric:tabular-nums}
+.calendar-record-copy{display:grid;justify-items:start;gap:5px}
+.calendar-note-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.tank-calendar-button{justify-self:start}
+@media(min-width:761px){
+  .tank-home-main{grid-template-rows:124px auto;align-content:start}
+}
 
 @media(max-width:760px){
   .desktop-record-link{display:none}
+  .tank-home-main{height:106px;min-height:106px;flex-basis:106px;grid-template-rows:66px auto;gap:4px}
+  .tank-calendar-button{min-height:36px;padding-inline:10px;font-size:11px}
   .calendar-days{gap:2px}
-  .calendar-day{padding:3px;min-height:96px}
+  .calendar-day{padding:3px;min-height:110px}
   .calendar-day-tags{flex-direction:column;gap:2px}
   .calendar-day-tags .calendar-tag{padding:1px 3px;font-size:9px}
 }

@@ -13,7 +13,7 @@
 
   .tank-home-main:has(.tank-home-art.has-photo) {
     height: auto;
-    grid-template-rows: auto;
+    grid-template-rows: auto auto;
     align-self: start;
   }
 
