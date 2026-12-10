@@ -15,7 +15,7 @@ const tankNameCollator = new Intl.Collator("ja", { sensitivity: "base" });
 const screenNames: Record<ScreenId, string> = {
   "F-1": "起動画面",
   "F-6": "水槽一覧画面", "F-7": "水槽登録・編集画面", "F-8": "水槽ホーム画面", "F-9": "記録一覧画面", "F-10": "記録追加・編集画面",
-  "F-11": "記録詳細画面", "F-12": "AIチャット画面", "F-13": "データグラフ画面", "F-14": "AI分析結果・対応記録画面", "F-15": "設定画面", "F-16": "アカウント情報画面",
+  "F-11": "記録詳細画面", "F-12": "AIチャット画面", "F-13": "データグラフ画面", "F-14": "AI分析結果・対応記録画面", "F-15": "設定画面", "F-16": "アカウント情報画面", "F-17": "記録カレンダー",
 };
 
 const navItems: Array<{ screen: ScreenId; label: string; icon: string }> = [
@@ -99,6 +99,8 @@ export default function App() {
   const [chatHistory, setChatHistory] = useState<Record<string, ChatMessage[]>>(() => loadChatHistory());
   const [chatMemories, setChatMemories] = useState<Record<string, string>>(() => loadChatMemories());
   const [chartRange, setChartRange] = useState<7 | 30>(7);
+  const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const [calendarTank, setCalendarTank] = useState("all");
   const [filterKind, setFilterKind] = useState<RecordKind | "all">("all");
   const [filterTankId, setFilterTankId] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -231,20 +233,21 @@ export default function App() {
 
   if (screen === "F-1") return <Splash onContinue={() => navigate("F-6", true)} />;
 
-  const activeNav: ScreenId = ["F-8", "F-7"].includes(screen) ? "F-6" : ["F-10", "F-11"].includes(screen) ? "F-9" : screen;
-  const pageTitle = screen === "F-6" ? "水槽一覧" : screen === "F-7" ? editTankId ? "水槽を編集" : "水槽を登録" : screen === "F-8" ? tank?.name ?? "水槽ホーム" : screen === "F-9" ? "記録" : screen === "F-10" ? editRecordId ? "記録を編集" : "新しい記録" : screen === "F-11" ? "記録の詳細" : screen === "F-12" ? "AI相談" : screen === "F-13" ? "データを見る" : screen === "F-14" ? "分析と気づき" : screen === "F-15" ? "設定" : "アカウント";
+  const activeNav: ScreenId = ["F-8", "F-7"].includes(screen) ? "F-6" : ["F-10", "F-11", "F-17"].includes(screen) ? "F-9" : screen;
+  const pageTitle = screen === "F-6" ? "水槽一覧" : screen === "F-7" ? editTankId ? "水槽を編集" : "水槽を登録" : screen === "F-8" ? tank?.name ?? "水槽ホーム" : screen === "F-9" ? "記録" : screen === "F-17" ? "記録カレンダー" : screen === "F-10" ? editRecordId ? "記録を編集" : "新しい記録" : screen === "F-11" ? "記録の詳細" : screen === "F-12" ? "AI相談" : screen === "F-13" ? "データを見る" : screen === "F-14" ? "分析と気づき" : screen === "F-15" ? "設定" : "アカウント";
 
   return <div className={`app-frame ${screen === "F-10" && !editRecordId ? "is-quick-record" : ""}`}>
     <aside className="sidebar"><Brand/><div className="tank-sidebar-heading"><span>水槽一覧</span><small>{data.tanks.length}件</small></div><nav className="tank-sidebar-list" aria-label="水槽一覧">
       {sortedTanks.map((item) => <button key={item.id} className={`tank-sidebar-item ${tank?.id === item.id && screen !== "F-6" ? "is-selected" : ""}`} onClick={() => openTank(item.id)} aria-current={tank?.id === item.id && screen !== "F-6" ? "page" : undefined}><span className={`tank-sidebar-thumb tiny-tank tiny-${item.style}`}/><span className="tank-sidebar-copy"><b>{item.name}</b><small>{item.volume ? `約${item.volume} L` : "水槽情報を見る"}</small></span><i aria-hidden="true">›</i></button>)}
       {!data.tanks.length && <p className="tank-sidebar-empty">登録した水槽がここに表示されます。</p>}
     </nav><button className="tank-sidebar-add" onClick={() => startTankForm()}>＋ 水槽を追加</button></aside>
-    <div className="workspace"><header className="topbar"><div className="mobile-brand"><Brand compact/></div><div className="breadcrumbs"><span>AQUMA</span><i>/</i><strong>{pageTitle}</strong></div><div className="top-actions"><button className="icon-button" aria-label="設定" onClick={() => navigate("F-15")}>⚙</button><button className="avatar top-avatar" onClick={() => navigate("F-16")} aria-label="アカウント">{data.user.name.slice(0, 1).toUpperCase()}</button></div></header>
+    <div className="workspace"><header className="topbar"><div className="mobile-brand"><Brand compact/></div><div className="breadcrumbs"><span>AQUMA</span><i>/</i><strong>{pageTitle}</strong></div><div className="top-actions"><button className="button button-ghost desktop-record-link" onClick={() => navigate("F-9")} aria-current={activeNav === "F-9" ? "page" : undefined}>記録</button><button className="icon-button" aria-label="設定" onClick={() => navigate("F-15")}>⚙</button><button className="avatar top-avatar" onClick={() => navigate("F-16")} aria-label="アカウント">{data.user.name.slice(0, 1).toUpperCase()}</button></div></header>
       <main className={`main-content ${screen === "F-6" ? "tank-collection-screen" : ""} ${screen === "F-8" ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""}`} key={screen}>
         {screen === "F-6" && <TankCollection tanks={sortedTanks} index={collectionIndex % Math.max(sortedTanks.length, 1)} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onInsights={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data}/>}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back("F-6")} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
         {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onRecordWaterQuality={() => startRecordForm("", "measurement")} onEdit={() => startTankForm(tank.id)}/>}
-        {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={(id) => setTankId(id)}/>}
+        {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={setTankId} onCalendar={() => { setCalendarTank(filterTankId); navigate("F-17"); }}/>}
+        {screen === "F-17" && <RecordCalendar records={allRecords} tanks={sortedTanks} selectedDate={calendarDate} onDateChange={setCalendarDate} selectedTank={calendarTank} onTankChange={setCalendarTank} onOpen={viewRecord} onBack={() => back("F-9")}/>}
         {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else addRecord(record); }} onCancel={() => back("F-9")}/>}
         {screen === "F-11" && <RecordDetail record={data.records.find((item) => item.id === recordId)} tank={data.tanks.find((item) => item.id === data.records.find((entry) => entry.id === recordId)?.tankId)} onBack={() => back("F-9")} onEdit={() => startRecordForm(recordId)} onDelete={() => deleteRecord(recordId)}/>}
         {screen === "F-12" && <AIChat tank={tank} records={records} messages={chatHistory[tank?.id ?? ""] ?? []} memory={chatMemories[tank?.id ?? ""] ?? ""} onSend={sendChat} chatStatus={chatStatus} chatError={chatError} onMemorySave={saveTankMemory} onClearHistory={clearTankChat} onTankChange={setTankId} tanks={data.tanks}/>}
@@ -520,7 +523,7 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
   </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">確認画面へ</Button></div></form></>;
 }
 
-function RecordList({ records, tanks, filter, setFilter, search, setSearch, tankFilter, setTankFilter, onAdd, onOpen, onTank }: { records: AquariumRecord[]; tanks: Tank[]; filter: RecordKind | "all"; setFilter: (kind: RecordKind | "all") => void; search: string; setSearch: (value: string) => void; tankFilter: string; setTankFilter: (id: string) => void; onAdd: () => void; onOpen: (id: string) => void; onTank: (id: string) => void }) {
+function RecordList({ records, tanks, filter, setFilter, search, setSearch, tankFilter, setTankFilter, onAdd, onOpen, onTank, onCalendar }: { records: AquariumRecord[]; tanks: Tank[]; filter: RecordKind | "all"; setFilter: (kind: RecordKind | "all") => void; search: string; setSearch: (value: string) => void; tankFilter: string; setTankFilter: (id: string) => void; onAdd: () => void; onOpen: (id: string) => void; onTank: (id: string) => void; onCalendar: () => void }) {
   const [period, setPeriod] = useState<"week" | "all">("week");
   const weekStart = new Date();
   weekStart.setHours(0, 0, 0, 0);
@@ -547,7 +550,104 @@ function RecordList({ records, tanks, filter, setFilter, search, setSearch, tank
   }
 
   const periodCount = period === "week" ? `${visible.length}件` : `全${visible.length}件`;
-  return <><PageHeading eyebrow="水槽の記録" title="記録" description="古い記録も保存されています。通常は直近7日分を表示し、必要な期間をファイルに出力できます。" action={<Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/><div className="record-toolbar"><div className="record-period" role="group" aria-label="表示期間"><button className={period === "week" ? "active" : ""} onClick={() => setPeriod("week")}>直近7日</button><button className={period === "all" ? "active" : ""} onClick={() => setPeriod("all")}>全期間</button></div><label className="search-box"><span>⌕</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="記録を検索"/></label><select aria-label="記録種別で絞り込む" value={filter} onChange={(e) => setFilter(e.target.value as RecordKind | "all")}><option value="all">すべての記録</option>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><select aria-label="水槽で絞り込む" value={tankFilter} onChange={(e) => { setTankFilter(e.target.value); if (e.target.value !== "all") onTank(e.target.value); }}><option value="all">すべての水槽</option>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><div className="record-export-actions"><button disabled={exporting} onClick={() => void exportRecords("xlsx")}>Excel (.xlsx)</button><button disabled={exporting} onClick={() => void exportRecords("docx")}>Word (.docx)</button></div></div><p className="record-export-note">表示中の {periodCount} を出力します。全記録を書き出す場合は「全期間」を選んでください。</p>{exportError && <p className="record-export-note" role="alert">{exportError}</p>}<div className="record-list-page">{Object.entries(groups).map(([date, dayRecords]) => <section className="record-day" key={date}><div className="day-label"><b>{date}</b><span>{dayRecords.length}件</span></div><div className="surface-panel record-day-list">{dayRecords.map((record) => <RecordRow key={record.id} record={record} onClick={() => onOpen(record.id)}/>)}</div></section>)}{!visible.length && <EmptyState title={period === "week" ? "直近7日間の記録はありません" : "該当する記録がありません"} text={period === "week" ? "過去の記録は「全期間」で確認できます。" : "検索条件を変えるか、新しい記録を追加してください。"} action={period === "week" ? <Button onClick={() => setPeriod("all")}>全期間を見る</Button> : <Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/>}</div></>;
+  return <><PageHeading eyebrow="水槽の記録" title="記録" description="古い記録も保存されています。通常は直近7日分を表示し、必要な期間をファイルに出力できます。" action={<div className="heading-actions"><Button onClick={onCalendar}>カレンダー</Button><Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button></div>}/><div className="record-toolbar"><div className="record-period" role="group" aria-label="表示期間"><button className={period === "week" ? "active" : ""} onClick={() => setPeriod("week")}>直近7日</button><button className={period === "all" ? "active" : ""} onClick={() => setPeriod("all")}>全期間</button></div><label className="search-box"><span>⌕</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="記録を検索"/></label><select aria-label="記録種別で絞り込む" value={filter} onChange={(e) => setFilter(e.target.value as RecordKind | "all")}><option value="all">すべての記録</option>{Object.entries(kindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><select aria-label="水槽で絞り込む" value={tankFilter} onChange={(e) => { setTankFilter(e.target.value); if (e.target.value !== "all") onTank(e.target.value); }}><option value="all">すべての水槽</option>{tanks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><div className="record-export-actions"><button disabled={exporting} onClick={() => void exportRecords("xlsx")}>Excel (.xlsx)</button><button disabled={exporting} onClick={() => void exportRecords("docx")}>Word (.docx)</button></div></div><p className="record-export-note">表示中の {periodCount} を出力します。全記録を書き出す場合は「全期間」を選んでください。</p>{exportError && <p className="record-export-note" role="alert">{exportError}</p>}<div className="record-list-page">{Object.entries(groups).map(([date, dayRecords]) => <section className="record-day" key={date}><div className="day-label"><b>{date}</b><span>{dayRecords.length}件</span></div><div className="surface-panel record-day-list">{dayRecords.map((record) => <RecordRow key={record.id} record={record} onClick={() => onOpen(record.id)}/>)}</div></section>)}{!visible.length && <EmptyState title={period === "week" ? "直近7日間の記録はありません" : "該当する記録がありません"} text={period === "week" ? "過去の記録は「全期間」で確認できます。" : "検索条件を変えるか、新しい記録を追加してください。"} action={period === "week" ? <Button onClick={() => setPeriod("all")}>全期間を見る</Button> : <Button variant="primary" onClick={onAdd}>＋ 記録を追加</Button>}/>}</div></>;
+}
+
+const calendarKinds = [
+  { kind: "water", label: "水換え", short: "換水" },
+  { kind: "feeding", label: "餌やり", short: "餌" },
+  { kind: "care", label: "メンテナンス", short: "整備" },
+  { kind: "measurement", label: "水質測定", short: "水質" },
+] as const;
+
+const calendarWeekdays = ["日", "月", "火", "水", "木", "金", "土"];
+
+function dayKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function RecordCalendar({ records, tanks, selectedDate, onDateChange, selectedTank, onTankChange, onOpen, onBack }: {
+  records: AquariumRecord[];
+  tanks: Tank[];
+  selectedDate: Date;
+  onDateChange: (date: Date) => void;
+  selectedTank: string;
+  onTankChange: (id: string) => void;
+  onOpen: (id: string) => void;
+  onBack: () => void;
+}) {
+  const year = selectedDate.getFullYear();
+  const month = selectedDate.getMonth();
+  const start = new Date(year, month, 1).getDay();
+  const days = new Date(year, month + 1, 0).getDate();
+  const todayKey = dayKey(new Date());
+  const selectedKey = dayKey(selectedDate);
+  const tankNames = new Map(tanks.map(({ id, name }) => [id, name]));
+  const recordsByDay = new Map<string, AquariumRecord[]>();
+
+  for (const record of records) {
+    if (selectedTank !== "all" && record.tankId !== selectedTank) continue;
+    if (!calendarKinds.some(({ kind }) => record.kind === kind)) continue;
+    const date = new Date(record.date);
+    if (date.getFullYear() !== year || date.getMonth() !== month) continue;
+    const key = dayKey(date);
+    const existing = recordsByDay.get(key);
+    if (existing) existing.push(record);
+    else recordsByDay.set(key, [record]);
+  }
+
+  const selectedRecords = recordsByDay.get(selectedKey) ?? [];
+  const selectedLabel = selectedDate.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" });
+
+  return <>
+    <PageHeading eyebrow="水槽の記録" title="記録カレンダー" action={<Button onClick={onBack}>記録一覧へ戻る</Button>}/>
+    <section className="surface-panel record-calendar">
+      <div className="calendar-toolbar">
+        <div className="calendar-month-controls">
+          <Button onClick={() => onDateChange(new Date(year, month - 1, 1))} aria-label="前の月">‹</Button>
+          <h2 aria-live="polite">{year}年{month + 1}月</h2>
+          <Button onClick={() => onDateChange(new Date(year, month + 1, 1))} aria-label="次の月">›</Button>
+          <Button onClick={() => onDateChange(new Date())}>今日</Button>
+        </div>
+        <select className="tank-select" aria-label="表示する水槽" value={selectedTank} onChange={(event) => onTankChange(event.target.value)}>
+          <option value="all">すべての水槽</option>
+          {tanks.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </div>
+      <ul className="calendar-legend" aria-label="記録の種類">
+        {calendarKinds.map(({ kind, label }) => <li key={kind} className={`calendar-tag calendar-${kind}`}>{label}</li>)}
+      </ul>
+      <div className="calendar-days">
+        {calendarWeekdays.map((weekday) => <span className="calendar-weekday" key={weekday}>{weekday}</span>)}
+        {Array.from({ length: start }, (_, index) => <span className="calendar-blank" key={`blank-${index}`} aria-hidden="true"/>)}
+        {Array.from({ length: days }, (_, index) => {
+          const date = new Date(year, month, index + 1);
+          const key = dayKey(date);
+          const dayRecords = recordsByDay.get(key) ?? [];
+          const tags = calendarKinds.map((item) => ({
+            ...item, count: dayRecords.filter((record) => record.kind === item.kind).length,
+          })).filter(({ count }) => count > 0);
+          const label = [`${month + 1}月${index + 1}日`, ...tags.map(({ label, count }) => `${label}${count}件`)].join("、");
+
+          return <button key={key} type="button" className="calendar-day" onClick={() => onDateChange(date)}
+            aria-label={label} aria-pressed={key === selectedKey} aria-current={key === todayKey ? "date" : undefined}>
+            <span className="calendar-date-number">{index + 1}</span>
+            <span className="calendar-day-tags" aria-hidden="true">
+              {tags.map(({ kind, short, count }) => <span className={`calendar-tag calendar-${kind}`} key={kind}>{short}{count > 1 ? `×${count}` : ""}</span>)}
+            </span>
+          </button>;
+        })}
+      </div>
+    </section>
+    <section className="surface-panel calendar-selection" aria-label="選択した日の記録">
+      <h2>{selectedLabel}の記録</h2>
+      {selectedRecords.length === 0 && <p className="muted-copy">この日の記録はありません。</p>}
+      {selectedRecords.map((record) => <div className="calendar-record" key={record.id}>
+        <RecordRow record={record} onClick={() => onOpen(record.id)}/>
+        {selectedTank === "all" && <small>{tankNames.get(record.tankId) ?? "削除済みの水槽"}</small>}
+      </div>)}
+    </section>
+  </>;
 }
 
 function RecordForm({ record, tanks, preferredTank, preferredKind, onSave, onCancel }: { record?: AquariumRecord; tanks: Tank[]; preferredTank: string; preferredKind: RecordKind; onSave: (record: AquariumRecord) => void; onCancel: () => void }) {
