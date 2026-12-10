@@ -687,3 +687,16 @@ summary:active {
 .tank-icon-upload{display:grid;justify-items:start;gap:9px;margin-top:12px}
 .tank-icon-photo-preview{display:inline-flex;align-items:center;gap:8px}
 .tank-icon-photo-preview .tank-icon-photo{width:40px;height:40px}
+
+.tank-icon-illustration{
+  display:inline-block;width:25px;height:25px;flex:none;vertical-align:middle;
+  background-image:url("./fish-icon-atlas.png");background-repeat:no-repeat;background-size:500% 500%;
+}
+.tank-sidebar-thumb.tank-icon-illustration{width:34px;height:34px}
+.tank-title-button h3 .tank-icon-illustration{margin-inline-end:5px}
+.tank-icon-option .tank-icon-illustration{width:36px;height:36px}
+.tank-icon-options{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));
+  max-height:340px;overflow-y:auto;padding:4px;
+}
+.tank-icon-option{height:100%;text-align:center}

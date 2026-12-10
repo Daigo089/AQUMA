@@ -2,8 +2,9 @@ import { answerWithBrowserAi } from "./browserAi";
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createSampleData, kindLabels } from "./data";
 import { loadChatHistory, loadChatMemories, loadData, saveChatHistory, saveChatMemories, saveData } from "./storage";
-import type { AppData, AquariumRecord, ChatMessage, RecordKind, ScreenId, Tank, TankIconId } from "./types";
+import type { AppData, AquariumRecord, ChatMessage, RecordKind, ScreenId, Tank } from "./types";
 import { createRecordsExcel, createRecordsWord } from "./recordExport";
+import { tankIconOptions, tankIcons, type TankIconId } from "./tankIcons";
 import logoImage from "../AQUMALOGO.png";
 
 function scrollBehavior(): ScrollBehavior {
@@ -78,18 +79,13 @@ function Button({ children, variant = "secondary", className = "", ...props }: B
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description?: string; action?: ReactNode }) {
   return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action}</div>;
 }
-const tankIcons: Record<TankIconId, { symbol: string; label: string }> = {
-  fish: { symbol: "🐟", label: "魚" },
-  "tropical-fish": { symbol: "🐠", label: "熱帯魚" },
-  shrimp: { symbol: "🦐", label: "エビ" },
-  snail: { symbol: "🐌", label: "巻貝" },
-  plants: { symbol: "🌿", label: "水草" },
-  coral: { symbol: "🪸", label: "サンゴ" },
-};
-
 function TankIcon({ tank, className = "" }: { tank: Pick<Tank, "icon" | "iconPhoto" | "style">; className?: string }) {
   if (tank.iconPhoto) return <img className={`${className} tank-icon-photo`} src={tank.iconPhoto} alt=""/>;
-  const symbol = tank.icon ? tankIcons[tank.icon]?.symbol : undefined;
+  const option = tank.icon ? tankIcons.get(tank.icon) : undefined;
+  if (option && "position" in option) {
+    return <span aria-hidden="true" className={`${className} tank-icon-illustration`} style={{ backgroundPosition: option.position }}/>;
+  }
+  const symbol = option && "symbol" in option ? option.symbol : undefined;
   return <span aria-hidden="true" className={`${className} ${symbol ? "tank-icon-symbol" : `tiny-tank tiny-${tank.style}`}`}>{symbol}</span>;
 }
 
@@ -524,7 +520,7 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
       ["水槽名", pendingTank.name],
       ["アイコン", pendingTank.iconPhoto
         ? <span className="tank-icon-photo-preview"><TankIcon tank={pendingTank}/> 写真</span>
-        : pendingTank.icon ? tankIcons[pendingTank.icon]?.label ?? "標準" : "標準"],
+        : pendingTank.icon ? tankIcons.get(pendingTank.icon)?.label ?? "標準" : "標準"],
       ["水槽名のよみがな", pendingTank.nameReading ?? ""],
       ["水槽の寸法", `${pendingTank.lengthCm} × ${pendingTank.widthCm} × ${pendingTank.heightCm} cm`],
       ["水量の概算", `約${pendingTank.volume} L`],
@@ -555,7 +551,7 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
           <input type="radio" name="tank-icon" checked={!form.icon && !form.iconPhoto} disabled={loadingIconPhoto} onChange={() => choosePresetIcon()}/>
           <span className="tank-icon-option"><TankIcon tank={{ style: form.style }}/><span>標準</span></span>
         </label>
-        {(Object.entries(tankIcons) as [TankIconId, (typeof tankIcons)[TankIconId]][]).map(([id, { label }]) => <label key={id}>
+        {tankIconOptions.map(([id, { label }]) => <label key={id}>
           <input type="radio" name="tank-icon" checked={form.icon === id && !form.iconPhoto} disabled={loadingIconPhoto} onChange={() => choosePresetIcon(id)}/>
           <span className="tank-icon-option"><TankIcon tank={{ style: form.style, icon: id }}/><span>{label}</span></span>
         </label>)}
