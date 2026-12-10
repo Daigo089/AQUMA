@@ -31,12 +31,9 @@ const navItems: Array<{ screen: ScreenId; label: string; icon: string }> = [
 
 const pageLinks: { screen: ScreenId; label: string }[] = [
   { screen: "F-8", label: "ホーム" },
-  { screen: "F-6", label: "水槽一覧" },
-  { screen: "F-9", label: "記録" },
   { screen: "F-17", label: "記録カレンダー" },
   { screen: "F-12", label: "チャット" },
   { screen: "F-13", label: "水質" },
-  { screen: "F-14", label: "分析" },
 ];
 
 const minChatHistoryWidth = 15;
