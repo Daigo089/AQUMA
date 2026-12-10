@@ -243,7 +243,7 @@ export default function App() {
       <main className={`main-content ${screen === "F-6" ? "tank-collection-screen" : ""} ${screen === "F-8" ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""}`} key={screen}>
         {screen === "F-6" && <TankCollection tanks={sortedTanks} index={collectionIndex % Math.max(sortedTanks.length, 1)} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onInsights={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data}/>}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back("F-6")} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
-        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onChart={() => navigate("F-13")} onEdit={() => startTankForm(tank.id)}/>}
+        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onRecordWaterQuality={() => startRecordForm("", "measurement")} onEdit={() => startTankForm(tank.id)}/>}
         {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={(id) => setTankId(id)}/>}
         {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else addRecord(record); }} onCancel={() => back("F-9")}/>}
         {screen === "F-11" && <RecordDetail record={data.records.find((item) => item.id === recordId)} tank={data.tanks.find((item) => item.id === data.records.find((entry) => entry.id === recordId)?.tankId)} onBack={() => back("F-9")} onEdit={() => startRecordForm(recordId)} onDelete={() => deleteRecord(recordId)}/>}
@@ -320,7 +320,7 @@ function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onIns
 function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) { return <div className="metric"><span>{label}</span><strong>{value}<small>{unit}</small></strong></div>; }
 function EmptyState({ title, text, action }: { title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><span>◌</span><h3>{title}</h3><p>{text}</p>{action}</div>; }
 
-function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRecord, onSaveMemo, onChart, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; chatStatus: string; chatError: string; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onChart: () => void; onEdit: () => void }) {
+function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRecord, onSaveMemo, onRecordWaterQuality, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; chatStatus: string; chatError: string; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onRecordWaterQuality: () => void; onEdit: () => void }) {
   const [memoOpen, setMemoOpen] = useState(false);
   const dimensions = tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "寸法未登録";
   const quickKinds: RecordKind[] = ["feeding", "care", "measurement", "water"];
@@ -338,7 +338,7 @@ function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRe
           <div className="panel-title-row"><div><p className="eyebrow">QUICK RECORD</p><h2>水槽の記録</h2></div></div>
           <div className="tank-quick-action-grid">{quickKinds.map((kind) => <Button key={kind} onClick={() => onQuickRecord(kind)}>{kindLabels[kind]}</Button>)}</div>
           <Button variant="primary" className="tank-memo-button" onClick={() => setMemoOpen(true)}>メモを残す</Button>
-          <button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質を見る</b><small>水温やpHの推移を確認</small></div><i>→</i></button>
+          <button className="chart-callout" onClick={onRecordWaterQuality}><span>⌁</span><div><b>水質を記録</b><small>水温やpHを入力</small></div><i>→</i></button>
         </section>
         <TankAIChatPanel tank={tank} messages={messages} onSend={onSendChat} chatStatus={chatStatus} chatError={chatError}/>
         <div className="ad-slot" aria-label="広告掲載スペース"><span>広告</span><b>広告掲載スペース</b></div>
