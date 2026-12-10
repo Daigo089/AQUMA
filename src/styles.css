@@ -565,3 +565,48 @@ button.quick-record-item{width:100%;text-align:left;color:#e4f1ec;font:inherit;c
 .tank-selector button.tank-selector-add:hover{border-color:#8bd8c5;background:rgba(105,191,178,.15)}
 
 .featured-art-button{touch-action:pan-y pinch-zoom;user-select:none}
+
+:is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #a1e6d7;
+  outline-offset: 3px;
+}
+
+button:enabled:active,
+summary:active {
+  filter: brightness(1.18);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .main-content,
+  .memo-dialog-backdrop {
+    animation: content-appear 180ms ease-out;
+  }
+
+  .featured-tank,
+  .memo-dialog {
+    animation: panel-appear 200ms ease-out;
+  }
+
+  button:enabled:not(.splash-screen):active,
+  summary:active {
+    animation: control-press 120ms ease-out both;
+  }
+
+  .splash-screen:active .title-logo-wrap {
+    scale: .97;
+  }
+}
+
+@keyframes content-appear {
+  from { opacity: .45; }
+  to { opacity: 1; }
+}
+
+@keyframes panel-appear {
+  from { opacity: .55; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes control-press {
+  to { scale: .975; }
+}

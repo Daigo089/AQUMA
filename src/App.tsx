@@ -5,6 +5,10 @@ import type { AppData, AquariumRecord, ChatMessage, RecordKind, ScreenId, Tank }
 import { createRecordsExcel, createRecordsWord } from "./recordExport";
 import logoImage from "../AQUMALOGO.png";
 
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+}
+
 const tankNameCollator = new Intl.Collator("ja", { sensitivity: "base" });
 
 const screenNames: Record<ScreenId, string> = {
@@ -124,7 +128,7 @@ export default function App() {
   function navigate(next: ScreenId, replace = false) {
     setHistory((items) => replace ? items : [...items, screen]);
     setScreen(next);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
   function back(fallback: ScreenId = "F-6") {
     const prev = history[history.length - 1];
@@ -331,7 +335,7 @@ function TankHome({ tank, messages, onSendChat, onQuickRecord, onSaveMemo, onCha
 function TankAIChatPanel({ tank, messages, onSend }: { tank: Tank; messages: ChatMessage[]; onSend: (text: string) => void }) {
   const [input, setInput] = useState("");
   const messageEnd = useRef<HTMLDivElement>(null);
-  useEffect(() => { messageEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages]);
+  useEffect(() => { messageEnd.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" }); }, [messages]);
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
