@@ -677,3 +677,13 @@ summary:active {
 .tank-icon-options input:checked + .tank-icon-option{border-color:var(--aqua);background:#1a4652}
 .tank-icon-options input:focus-visible + .tank-icon-option{outline:2px solid var(--aqua);outline-offset:2px}
 .profile-settings{margin-top:16px}
+
+.tank-icon-photo{
+  display:inline-block;width:22px;height:22px;flex:none;vertical-align:middle;
+  object-fit:cover;border-radius:50%;background:#143746;
+}
+.tank-sidebar-thumb.tank-icon-photo{width:34px;height:34px}
+.tank-title-button h3 .tank-icon-photo{margin-inline-end:5px}
+.tank-icon-upload{display:grid;justify-items:start;gap:9px;margin-top:12px}
+.tank-icon-photo-preview{display:inline-flex;align-items:center;gap:8px}
+.tank-icon-photo-preview .tank-icon-photo{width:40px;height:40px}

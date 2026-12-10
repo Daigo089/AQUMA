@@ -52,17 +52,17 @@ const dateInput = (value?: string) => {
 };
 const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-async function imageToData(file: File): Promise<string> {
+async function imageToData(file: File, maxEdge = 1200): Promise<string> {
   if (file.size > 8 * 1024 * 1024) throw new Error("画像は8MB以下を選択してください。");
   const source = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = source;
     await image.decode();
-    const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(image.naturalWidth * scale);
-    canvas.height = Math.round(image.naturalHeight * scale);
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("画像を読み込めませんでした。");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -87,7 +87,8 @@ const tankIcons: Record<TankIconId, { symbol: string; label: string }> = {
   coral: { symbol: "🪸", label: "サンゴ" },
 };
 
-function TankIcon({ tank, className = "" }: { tank: Pick<Tank, "icon" | "style">; className?: string }) {
+function TankIcon({ tank, className = "" }: { tank: Pick<Tank, "icon" | "iconPhoto" | "style">; className?: string }) {
+  if (tank.iconPhoto) return <img className={`${className} tank-icon-photo`} src={tank.iconPhoto} alt=""/>;
   const symbol = tank.icon ? tankIcons[tank.icon]?.symbol : undefined;
   return <span aria-hidden="true" className={`${className} ${symbol ? "tank-icon-symbol" : `tiny-tank tiny-${tank.style}`}`}>{symbol}</span>;
 }
@@ -337,7 +338,7 @@ function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onIns
       }} onClick={(event) => {
         if (event.detail > 0 && suppressCardClick.current) return;
         onOpen(current.id);
-      }} aria-label={`${current.name}。左右にスワイプして水槽を切り替え、タップで開く`}><TankArt tank={current}/><span className="art-label"><i/> 水槽</span><span className="photo-hint">クリックして水槽を開く ↗</span></button><div className="featured-copy"><div className="feature-topline"><span>{current.style === "forest" ? "水草レイアウト" : current.style === "river" ? "渓流・自然" : "ブルー・海水風"}</span><button className="icon-button" onClick={onAdd} aria-label="水槽を追加">＋</button></div><button className="tank-title-button" onClick={() => onOpen(current.id)}><h3>{current.icon && <TankIcon tank={current}/>} {current.name}</h3><span>↗</span></button><p className="tank-subtitle">{current.lengthCm && current.widthCm && current.heightCm ? `${current.lengthCm} × ${current.widthCm} × ${current.heightCm} cm` : "寸法未登録"}{current.volume ? <> <i/> 約{current.volume} L</> : null}</p><div className="feature-metrics"><Metric label="水温" value={latestMeasurement?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latestMeasurement?.ph?.toFixed(1) ?? "—"}/><Metric label="硝酸塩" value={latestMeasurement?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><div className="feature-foot"><span>{latestMeasurement ? `最終測定：${shortDate(latestMeasurement.date)}` : "測定値はまだありません"}</span><button onClick={() => onOpen(current.id)}>水槽を開く <b>→</b></button></div></div></div>
+      }} aria-label={`${current.name}。左右にスワイプして水槽を切り替え、タップで開く`}><TankArt tank={current}/><span className="art-label"><i/> 水槽</span><span className="photo-hint">クリックして水槽を開く ↗</span></button><div className="featured-copy"><div className="feature-topline"><span>{current.style === "forest" ? "水草レイアウト" : current.style === "river" ? "渓流・自然" : "ブルー・海水風"}</span><button className="icon-button" onClick={onAdd} aria-label="水槽を追加">＋</button></div><button className="tank-title-button" onClick={() => onOpen(current.id)}><h3>{(current.icon || current.iconPhoto) && <TankIcon tank={current}/>} {current.name}</h3><span>↗</span></button><p className="tank-subtitle">{current.lengthCm && current.widthCm && current.heightCm ? `${current.lengthCm} × ${current.widthCm} × ${current.heightCm} cm` : "寸法未登録"}{current.volume ? <> <i/> 約{current.volume} L</> : null}</p><div className="feature-metrics"><Metric label="水温" value={latestMeasurement?.temperature?.toFixed(1) ?? "—"} unit="°C"/><Metric label="pH" value={latestMeasurement?.ph?.toFixed(1) ?? "—"}/><Metric label="硝酸塩" value={latestMeasurement?.nitrate?.toString() ?? "—"} unit="mg/L"/></div><div className="feature-foot"><span>{latestMeasurement ? `最終測定：${shortDate(latestMeasurement.date)}` : "測定値はまだありません"}</span><button onClick={() => onOpen(current.id)}>水槽を開く <b>→</b></button></div></div></div>
       <div className="tank-selector-row"><div className="tank-selector">{tanks.map((item, i) => <button key={item.id} className={i === index ? "selected" : ""} onClick={() => { setIndex(() => i); if (i === index) onOpen(item.id); }}><TankIcon tank={item}/>{item.name}<i>{String(i + 1).padStart(2, "0")}</i></button>)}<button type="button" className="tank-selector-add" onClick={onAdd}>＋ 水槽を追加</button></div><span className="keyboard-hint">左右にスワイプ・← → キーで切り替え</span></div>
       <div className="below-grid"><button className="mini-feature" onClick={onCharts}><span className="mini-icon">⌁</span><span><small>DATA & TRENDS</small><b>水槽の変化を見る</b></span><i>↗</i><div className="mini-spark"><svg viewBox="0 0 120 30"><path d="M0 24 C15 22 17 11 31 15 S49 22 61 13 78 17 91 8 108 12 120 3"/></svg></div></button><button className="mini-feature" onClick={onInsights}><span className="mini-icon">≋</span><span><small>RECORD SUMMARY</small><b>記録を振り返る</b></span><i>↗</i></button></div>
     </section><aside className="right-column"><div className="insight-teaser"><div className="insight-orbit"/><p className="eyebrow">AQUUMA INSIGHT</p><span className="insight-star">✳</span><h3>記録の先に、<br/><em>気づきがある。</em></h3><p>水槽の変化を一緒に振り返りましょう。記録をもとに、確認のヒントをご案内します。</p><button onClick={onAI}>AIに相談する <b>↗</b></button></div>
@@ -437,6 +438,8 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
   const [plantsItems, setPlantsItems] = useState<string[]>(() => tank?.plants ? tank.plants.split(/[,、\n]/).map((item) => item.trim()).filter(Boolean) : []);
   const [startedAtInput, setStartedAtInput] = useState(() => (tank?.startedAt ?? "").replace(/-/g, "/"));
   const [error, setError] = useState("");
+  const [iconPhotoError, setIconPhotoError] = useState("");
+  const [loadingIconPhoto, setLoadingIconPhoto] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [pendingTank, setPendingTank] = useState<Tank | null>(null);
@@ -465,6 +468,21 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
     try { update("photo", await imageToData(file)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "画像を読み込めませんでした。"); }
   }
+  async function chooseIconPhoto(file: File) {
+    setLoadingIconPhoto(true);
+    setIconPhotoError("");
+    try {
+      update("iconPhoto", await imageToData(file, 128));
+    } catch (reason) {
+      setIconPhotoError(reason instanceof Error ? reason.message : "アイコン写真を読み込めませんでした。");
+    } finally {
+      setLoadingIconPhoto(false);
+    }
+  }
+  function choosePresetIcon(icon?: TankIconId) {
+    setIconPhotoError("");
+    setForm((current) => ({ ...current, icon, iconPhoto: undefined }));
+  }
   function addPlant() { setPlantsItems((items) => [...items, ""]); }
   function editPlant(index: number, value: string) { setPlantsItems((items) => items.map((item, itemIndex) => itemIndex === index ? value : item)); }
   function removePlant(index: number) { setPlantsItems((items) => items.filter((_, itemIndex) => itemIndex !== index)); }
@@ -490,6 +508,7 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
   }
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (loadingIconPhoto) return;
     setAttempted(true);
     const missing = [!form.name.trim() && "水槽名", (!form.lengthCm || (Number(form.lengthCm) < 1 || Number(form.lengthCm) > 1000)) && "幅（1cm以上）", (!form.widthCm || (Number(form.widthCm) < 1 || Number(form.widthCm) > 1000)) && "奥行き（1cm以上）", (!form.heightCm || (Number(form.heightCm) < 1 || Number(form.heightCm) > 1000)) && "高さ（1cm以上）", !(form.livestockItems ?? []).some((item) => item.name.trim()) && "飼育生体"].filter(Boolean);
     if (missing.length) { setError(`必須項目を入力してください：${missing.join("・")}`); return; }
@@ -501,9 +520,11 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
     setConfirming(true);
   }
   if (confirming && pendingTank) {
-    const confirmationRows: Array<[string, string]> = [
+    const confirmationRows: Array<[string, ReactNode]> = [
       ["水槽名", pendingTank.name],
-      ["アイコン", pendingTank.icon ? tankIcons[pendingTank.icon]?.label ?? "標準" : "標準"],
+      ["アイコン", pendingTank.iconPhoto
+        ? <span className="tank-icon-photo-preview"><TankIcon tank={pendingTank}/> 写真</span>
+        : pendingTank.icon ? tankIcons[pendingTank.icon]?.label ?? "標準" : "標準"],
       ["水槽名のよみがな", pendingTank.nameReading ?? ""],
       ["水槽の寸法", `${pendingTank.lengthCm} × ${pendingTank.widthCm} × ${pendingTank.heightCm} cm`],
       ["水量の概算", `約${pendingTank.volume} L`],
@@ -531,13 +552,30 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
       <legend>水槽アイコン</legend>
       <div className="tank-icon-options">
         <label>
-          <input type="radio" name="tank-icon" checked={!form.icon} onChange={() => update("icon", undefined)}/>
+          <input type="radio" name="tank-icon" checked={!form.icon && !form.iconPhoto} disabled={loadingIconPhoto} onChange={() => choosePresetIcon()}/>
           <span className="tank-icon-option"><TankIcon tank={{ style: form.style }}/><span>標準</span></span>
         </label>
         {(Object.entries(tankIcons) as [TankIconId, (typeof tankIcons)[TankIconId]][]).map(([id, { label }]) => <label key={id}>
-          <input type="radio" name="tank-icon" checked={form.icon === id} onChange={() => update("icon", id)}/>
+          <input type="radio" name="tank-icon" checked={form.icon === id && !form.iconPhoto} disabled={loadingIconPhoto} onChange={() => choosePresetIcon(id)}/>
           <span className="tank-icon-option"><TankIcon tank={{ style: form.style, icon: id }}/><span>{label}</span></span>
         </label>)}
+      </div>
+      <div className="tank-icon-upload">
+        <label className="field">
+          アイコンに使う写真
+          <input type="file" accept="image/*" disabled={loadingIconPhoto} onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void chooseIconPhoto(file);
+          }}/>
+          <small className="field-hint">最大8MB。端末内で縮小して保存します。</small>
+        </label>
+        {form.iconPhoto && <div className="tank-icon-photo-preview">
+          <img className="tank-icon-photo" src={form.iconPhoto} alt="アイコン写真のプレビュー"/>
+          <Button type="button" disabled={loadingIconPhoto} onClick={() => choosePresetIcon(form.icon)}>写真を外す</Button>
+        </div>}
+        {loadingIconPhoto && <p className="field-hint" role="status">写真を読み込んでいます…</p>}
+        {iconPhotoError && <p className="form-error" role="alert">{iconPhotoError}</p>}
       </div>
     </fieldset>
     <label className="field wide">水槽名のよみがな（任意） <input value={form.nameReading ?? ""} onChange={(e) => update("nameReading", e.target.value)} placeholder="例：りびんぐのすいそう" maxLength={80}/><small>五十音順の並び替えに使います。</small></label>
@@ -558,7 +596,7 @@ function TankForm({ tank, onSave, onCancel, onDelete }: { tank?: Tank; onSave: (
     </div>
     <div className="field-group wide other-equipment-group"><div className="other-equipment-heading"><p className="field-group-label">その他の機材（任意） <span>必要な機材を追加してください</span></p><Button type="button" onClick={addOtherEquipment}>＋ 追加</Button></div>{(form.otherEquipmentItems ?? []).map((item, index) => <div className="other-equipment-row" key={item.id}><input type="text" value={item.name} onChange={(e) => editOtherEquipment(item.id, "name", e.target.value)} placeholder="機材名（例：冷却ファン）" aria-label={`その他の機材 ${index + 1} の名前`}/><input type="text" value={item.details} onChange={(e) => editOtherEquipment(item.id, "details", e.target.value)} placeholder="メーカー・型番（任意）" aria-label={`その他の機材 ${index + 1} のメーカー・型番`}/><Button type="button" className="remove-equipment-button" onClick={() => removeOtherEquipment(item.id)}>削除</Button></div>)}</div>
     <label className="field wide">メモ（任意） <textarea value={form.description} onChange={(e) => update("description", e.target.value)} rows={3} placeholder="水槽について気づいたこと"/></label>
-  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit">確認画面へ</Button></div></form></>;
+  </div>{error && <p className="form-error">{error}</p>}<div className="form-footer">{onDelete && <Button variant="danger" type="button" onClick={onDelete}>この水槽を削除</Button>}<span/><Button type="button" onClick={onCancel}>キャンセル</Button><Button variant="primary" type="submit" disabled={loadingIconPhoto}>確認画面へ</Button></div></form></>;
 }
 
 function RecordList({ records, tanks, filter, setFilter, search, setSearch, tankFilter, setTankFilter, onAdd, onOpen, onTank, onCalendar }: { records: AquariumRecord[]; tanks: Tank[]; filter: RecordKind | "all"; setFilter: (kind: RecordKind | "all") => void; search: string; setSearch: (value: string) => void; tankFilter: string; setTankFilter: (id: string) => void; onAdd: () => void; onOpen: (id: string) => void; onTank: (id: string) => void; onCalendar: () => void }) {

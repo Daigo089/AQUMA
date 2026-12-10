@@ -9,6 +9,7 @@ export interface Tank {
   name: string;
   nameReading?: string;
   icon?: TankIconId;
+  iconPhoto?: string;
   style: "forest" | "river" | "ocean";
   size: string;
   lengthCm?: string;
