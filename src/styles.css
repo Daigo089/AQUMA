@@ -651,7 +651,6 @@ summary:active {
 }
 
 @media(max-width:760px){
-  .desktop-record-link{display:none}
   .tank-home-main{height:106px;min-height:106px;flex-basis:106px;grid-template-rows:66px auto;gap:4px}
   .tank-calendar-button{min-height:36px;padding-inline:10px;font-size:11px}
   .calendar-days{gap:2px}
