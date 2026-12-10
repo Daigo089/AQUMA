@@ -1,3 +1,4 @@
+import { answerWithBrowserAi } from "./browserAi";
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createSampleData, kindLabels } from "./data";
 import { loadChatHistory, loadChatMemories, loadData, saveChatHistory, saveChatMemories, saveData } from "./storage";
@@ -92,6 +93,9 @@ export default function App() {
   const [newRecordKind, setNewRecordKind] = useState<RecordKind>("observation");
   const [toast, setToast] = useState("");
   const [collectionIndex, setCollectionIndex] = useState(0);
+  const [chatStatus, setChatStatus] = useState("");
+  const [chatError, setChatError] = useState("");
+  const chatInFlight = useRef(false);
   const [chatHistory, setChatHistory] = useState<Record<string, ChatMessage[]>>(() => loadChatHistory());
   const [chatMemories, setChatMemories] = useState<Record<string, string>>(() => loadChatMemories());
   const [chartRange, setChartRange] = useState<7 | 30>(7);
@@ -175,29 +179,40 @@ export default function App() {
     navigate("F-6");
   }
   async function sendChat(text: string) {
-    if (!import.meta.env.DEV) {
-      notify("AI相談にはOllamaに接続した開発サーバーが必要です。");
-      return;
-    }
-    const currentTankId = tank?.id ?? "";
+    if (!tank || chatInFlight.current) return;
+    chatInFlight.current = true;
+    setChatError("");
+    setChatStatus("AI相談を準備しています…");
+    const currentTankId = tank.id;
     const userMessage: ChatMessage = { id: uid("chat"), role: "user", text, createdAt: new Date().toISOString() };
-    const pendingHistory = { ...chatHistory, [currentTankId]: [...(chatHistory[currentTankId] ?? []), userMessage] };
+    const messages = [...(chatHistory[currentTankId] ?? []), userMessage];
+    const pendingHistory = { ...chatHistory, [currentTankId]: messages };
     setChatHistory(pendingHistory);
     saveChatHistory(pendingHistory);
     try {
-      const result = await fetch("/api/ai/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, context: JSON.stringify({ tank, records: records.slice(0, 30), memory: chatMemories[currentTankId] ?? "" }) }) });
-      const payload = await result.json() as { text?: string; error?: string };
-      if (!result.ok || !payload.text) {
-        console.warn("AQUMA chat API returned an error", { status: result.status, details: payload.error });
-        throw new Error("AI相談の応答を受け取れませんでした。");
+      let answer: string;
+      if (import.meta.env.DEV) {
+        const response = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, context: JSON.stringify({ tank, records: records.slice(0, 30), memory: chatMemories[currentTankId] ?? "" }) }),
+        });
+        const payload = await response.json() as { text?: string; error?: string };
+        if (!response.ok || !payload.text) throw new Error(payload.error || "Ollamaから回答を受け取れませんでした。");
+        answer = payload.text;
+      } else {
+        answer = await answerWithBrowserAi(tank, records, chatMemories[currentTankId] ?? "", messages, setChatStatus);
       }
-      const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: payload.text, createdAt: new Date().toISOString() };
-      const nextHistory = { ...pendingHistory, [currentTankId]: [...pendingHistory[currentTankId], assistantMessage] };
+      const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: answer, createdAt: new Date().toISOString() };
+      const nextHistory = { ...pendingHistory, [currentTankId]: [...messages, assistantMessage] };
       setChatHistory(nextHistory);
       if (!saveChatHistory(nextHistory)) notify("会話を保存できませんでした。ブラウザーの空き容量を確認してください。");
     } catch (error) {
       console.warn("AQUMA chat request failed", error);
-      notify("AI相談を利用できませんでした。時間をおいてもう一度お試しください。");
+      setChatError(error instanceof Error ? error.message : "回答を作成できませんでした。もう一度お試しください。");
+    } finally {
+      chatInFlight.current = false;
+      setChatStatus("");
     }
   }
   function saveTankMemory(id: string, note: string) {
@@ -206,6 +221,7 @@ export default function App() {
     notify(saveChatMemories(nextMemories) ? "水槽メモを保存しました" : "水槽メモを保存できませんでした。空き容量を確認してください。");
   }
   function clearTankChat(id: string) {
+    if (chatInFlight.current) return;
     const nextHistory = { ...chatHistory };
     delete nextHistory[id];
     setChatHistory(nextHistory);
@@ -227,11 +243,11 @@ export default function App() {
       <main className={`main-content ${screen === "F-6" ? "tank-collection-screen" : ""} ${screen === "F-8" ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""}`} key={screen}>
         {screen === "F-6" && <TankCollection tanks={sortedTanks} index={collectionIndex % Math.max(sortedTanks.length, 1)} setIndex={setCollectionIndex} onOpen={openTank} onAdd={() => startTankForm()} onCharts={() => navigate("F-13")} onInsights={() => navigate("F-14")} onAI={() => navigate("F-12")} data={data}/>}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back("F-6")} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
-        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onChart={() => navigate("F-13")} onEdit={() => startTankForm(tank.id)}/>}
+        {screen === "F-8" && tank && <TankHome tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} chatStatus={chatStatus} chatError={chatError} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onChart={() => navigate("F-13")} onEdit={() => startTankForm(tank.id)}/>}
         {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} filter={filterKind} setFilter={setFilterKind} search={searchTerm} setSearch={setSearchTerm} tankFilter={filterTankId} setTankFilter={setFilterTankId} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={(id) => setTankId(id)}/>}
         {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={tank?.id ?? ""} preferredKind={newRecordKind} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else addRecord(record); }} onCancel={() => back("F-9")}/>}
         {screen === "F-11" && <RecordDetail record={data.records.find((item) => item.id === recordId)} tank={data.tanks.find((item) => item.id === data.records.find((entry) => entry.id === recordId)?.tankId)} onBack={() => back("F-9")} onEdit={() => startRecordForm(recordId)} onDelete={() => deleteRecord(recordId)}/>}
-        {screen === "F-12" && <AIChat tank={tank} records={records} messages={chatHistory[tank?.id ?? ""] ?? []} memory={chatMemories[tank?.id ?? ""] ?? ""} onSend={sendChat} onMemorySave={saveTankMemory} onClearHistory={clearTankChat} onTankChange={setTankId} tanks={data.tanks}/>}
+        {screen === "F-12" && <AIChat tank={tank} records={records} messages={chatHistory[tank?.id ?? ""] ?? []} memory={chatMemories[tank?.id ?? ""] ?? ""} onSend={sendChat} chatStatus={chatStatus} chatError={chatError} onMemorySave={saveTankMemory} onClearHistory={clearTankChat} onTankChange={setTankId} tanks={data.tanks}/>}
         {screen === "F-13" && <DataCharts tanks={data.tanks} tank={tank} records={records} onTankChange={setTankId} range={chartRange} setRange={setChartRange} onAdd={() => startRecordForm("", "measurement")}/>}
         {screen === "F-14" && <Insights tank={tank} records={records} onAddRecord={() => startRecordForm()}/>}
         {screen === "F-15" && <Settings onAccount={() => navigate("F-16")} onReset={() => { if (window.confirm("サンプルデータを読み込みますか？現在の水槽と記録は置き換わります。")) { const fresh = createSampleData(); setData(fresh); notify("サンプルデータを読み込みました"); } }} />}
@@ -304,7 +320,7 @@ function TankCollection({ tanks, index, setIndex, onOpen, onAdd, onCharts, onIns
 function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) { return <div className="metric"><span>{label}</span><strong>{value}<small>{unit}</small></strong></div>; }
 function EmptyState({ title, text, action }: { title: string; text: string; action?: ReactNode }) { return <div className="empty-state"><span>◌</span><h3>{title}</h3><p>{text}</p>{action}</div>; }
 
-function TankHome({ tank, messages, onSendChat, onQuickRecord, onSaveMemo, onChart, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onChart: () => void; onEdit: () => void }) {
+function TankHome({ tank, messages, onSendChat, chatStatus, chatError, onQuickRecord, onSaveMemo, onChart, onEdit }: { tank: Tank; messages: ChatMessage[]; onSendChat: (text: string) => void; chatStatus: string; chatError: string; onQuickRecord: (kind: RecordKind) => void; onSaveMemo: (detail: string) => void; onChart: () => void; onEdit: () => void }) {
   const [memoOpen, setMemoOpen] = useState(false);
   const dimensions = tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "寸法未登録";
   const quickKinds: RecordKind[] = ["feeding", "care", "measurement", "water"];
@@ -324,7 +340,7 @@ function TankHome({ tank, messages, onSendChat, onQuickRecord, onSaveMemo, onCha
           <Button variant="primary" className="tank-memo-button" onClick={() => setMemoOpen(true)}>メモを残す</Button>
           <button className="chart-callout" onClick={onChart}><span>⌁</span><div><b>水質を見る</b><small>水温やpHの推移を確認</small></div><i>→</i></button>
         </section>
-        <TankAIChatPanel tank={tank} messages={messages} onSend={onSendChat}/>
+        <TankAIChatPanel tank={tank} messages={messages} onSend={onSendChat} chatStatus={chatStatus} chatError={chatError}/>
         <div className="ad-slot" aria-label="広告掲載スペース"><span>広告</span><b>広告掲載スペース</b></div>
       </aside>
     </div>
@@ -332,14 +348,20 @@ function TankHome({ tank, messages, onSendChat, onQuickRecord, onSaveMemo, onCha
   </>;
 }
 
-function TankAIChatPanel({ tank, messages, onSend }: { tank: Tank; messages: ChatMessage[]; onSend: (text: string) => void }) {
+function ChatStatus({ status, error }: { status: string; error: string }) {
+  if (error) return <p className="form-error" role="alert">{error}</p>;
+  if (status) return <p className="muted-copy" role="status">{status}</p>;
+  return null;
+}
+
+function TankAIChatPanel({ tank, messages, onSend, chatStatus, chatError }: { tank: Tank; messages: ChatMessage[]; onSend: (text: string) => void; chatStatus: string; chatError: string }) {
   const [input, setInput] = useState("");
   const messageEnd = useRef<HTMLDivElement>(null);
   useEffect(() => { messageEnd.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" }); }, [messages]);
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
-    if (!text) return;
+    if (!text || chatStatus) return;
     onSend(text);
     setInput("");
   }
@@ -350,9 +372,10 @@ function TankAIChatPanel({ tank, messages, onSend }: { tank: Tank; messages: Cha
       {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <span className="chat-avatar">✳</span>}<div><p>{message.text}</p></div></div>)}
       <div ref={messageEnd}/>
     </div>
+    <ChatStatus status={chatStatus} error={chatError}/>
     <form className="tank-ai-prompt" onSubmit={submit}>
       <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="水槽について相談する…" aria-label="AIへの相談内容" />
-      <button type="submit" disabled={!input.trim()} aria-label="相談を送信">↑</button>
+      <button type="submit" disabled={!input.trim() || !!chatStatus} aria-label="相談を送信">↑</button>
     </form>
   </section>;
 }
@@ -561,16 +584,16 @@ function RecordDetail({ record, tank, onBack, onEdit, onDelete }: { record?: Aqu
   return <><PageHeading eyebrow="RECORD DETAIL · F-11" title={record.title} description={`${tank?.name ?? "水槽未登録"} · ${dateTime(record.date)}`} action={<div className="heading-actions"><Button variant="danger" onClick={onDelete}>削除</Button><Button variant="primary" onClick={onEdit}>編集する</Button></div>}/><div className="detail-layout"><article className="surface-panel detail-card"><div className="detail-kind"><span className={`record-kind kind-${record.kind}`}>⌁</span><span>{kindLabels[record.kind]}</span><span className="detail-mood">生体の様子：{record.mood ?? "未記録"}</span></div>{record.kind === "measurement" && <div className="detail-measures">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div>}<div className="detail-description"><span>メモ</span><p>{record.detail || "メモはありません。"}</p></div>{record.photo && <img className="record-photo" src={record.photo} alt="記録に添付された写真"/>}<div className="detail-dates"><span>登録 {dateTime(record.createdAt)}</span><span>更新 {dateTime(record.updatedAt)}</span></div></article><aside className="surface-panel detail-side"><p className="eyebrow">TANK CONTEXT</p><h3>{tank?.name ?? "水槽情報なし"}</h3>{tank && <><TankArt tank={tank}/><Fact label="寸法" value={tank.lengthCm && tank.widthCm && tank.heightCm ? `${tank.lengthCm} × ${tank.widthCm} × ${tank.heightCm} cm` : "未登録"}/><Fact label="水量（概算）" value={tank.volume ? `約${tank.volume} L` : "未登録"}/><Fact label="生体" value={tank.livestock}/></>}<Button className="full-button" onClick={onBack}>記録一覧へ戻る</Button></aside></div></>;
 }
 
-function AIChat({ tank, tanks, records, messages, memory, onSend, onMemorySave, onClearHistory, onTankChange }: { tank?: Tank; tanks: Tank[]; records: AquariumRecord[]; messages: ChatMessage[]; memory: string; onSend: (text: string) => void; onMemorySave: (tankId: string, note: string) => void; onClearHistory: (tankId: string) => void; onTankChange: (id: string) => void }) {
+function AIChat({ tank, tanks, records, messages, memory, onSend, chatStatus, chatError, onMemorySave, onClearHistory, onTankChange }: { tank?: Tank; tanks: Tank[]; records: AquariumRecord[]; messages: ChatMessage[]; memory: string; onSend: (text: string) => void; chatStatus: string; chatError: string; onMemorySave: (tankId: string, note: string) => void; onClearHistory: (tankId: string) => void; onTankChange: (id: string) => void }) {
   const [input, setInput] = useState("");
   const [memoryDraft, setMemoryDraft] = useState(memory);
   const ideas = ["最近の水温の変化を教えて", "水換えの記録を振り返りたい", "生体の様子で見るポイントは？"];
   useEffect(() => setMemoryDraft(memory), [tank?.id, memory]);
-  function submit(event: FormEvent) { event.preventDefault(); if (!tank || !input.trim()) return; onSend(input.trim()); setInput(""); }
+  function submit(event: FormEvent) { event.preventDefault(); if (!tank || !input.trim() || chatStatus) return; onSend(input.trim()); setInput(""); }
   return <>
-    <PageHeading eyebrow="水槽の相談" title="AIに相談する" description="会話履歴と水槽メモを、このブラウザに水槽ごとに保存します。" action={<div className="heading-actions"><select className="tank-select" value={tank?.id ?? ""} onChange={(e) => onTankChange(e.target.value)}>{tanks.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><Button disabled={!messages.length} onClick={() => { if (tank && window.confirm(`「${tank.name}」の会話履歴を削除しますか？`)) onClearHistory(tank.id); }}>履歴を削除</Button></div>}/>
+    <PageHeading eyebrow="水槽の相談" title="AIに相談する" description="会話履歴と水槽メモを、このブラウザに水槽ごとに保存します。" action={<div className="heading-actions"><select className="tank-select" value={tank?.id ?? ""} onChange={(e) => onTankChange(e.target.value)}>{tanks.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><Button disabled={!messages.length || !!chatStatus} onClick={() => { if (tank && window.confirm(`「${tank.name}」の会話履歴を削除しますか？`)) onClearHistory(tank.id); }}>履歴を削除</Button></div>}/>
     <div className="chat-layout">
-      <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>質問と水槽情報はAIの回答生成に利用されます。会話履歴と水槽メモはこのブラウザーに保存されます。</p></div><i>AI</i></div>
+      <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>公開版のAIはブラウザー内で動きます。初回はAIモデルをダウンロードします。</p></div><i>AI</i></div>
       <div className="chat-window">
         <div className="chat-context">{tank ? <TankArt tank={tank}/> : <div className="chat-no-tank">水槽未登録</div>}<div><span className="eyebrow">相談する水槽</span><b>{tank?.name ?? "水槽未選択"}</b><small>{records.length}件の記録 · 会話 {messages.length}件</small></div></div>
         {tank && <details className="chat-memory" open={Boolean(memory)}><summary>この水槽について覚えておくメモ {memory ? "・登録済み" : "・未登録"}</summary><p>魚の種類や気になっていることなど、次の相談でも確認したい内容を記入します。</p><textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} maxLength={1200} placeholder="例：メダカを飼育中。最近、餌を食べる量が少し減った気がする。"/><div className="chat-memory-footer"><small>{memoryDraft.length}/1200文字 · この水槽だけに保存</small><Button variant="primary" onClick={() => onMemorySave(tank.id, memoryDraft.trim())}>メモを保存</Button></div></details>}
@@ -578,8 +601,9 @@ function AIChat({ tank, tanks, records, messages, memory, onSend, onMemorySave, 
           {!messages.length && <div className="chat-message assistant"><span className="chat-avatar">✳</span><div><b>AQUMA Guide <small>LOCAL AI</small></b><p>こんにちは。{tank?.name ?? "水槽"}の記録をもとに、変化の確認をお手伝いします。気になることを聞いてください。</p></div></div>}
           {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>{message.role === "assistant" && <span className="chat-avatar">✳</span>}<div>{message.role === "assistant" && <b>AQUMA Guide <small>LOCAL AI</small></b>}<p>{message.text}</p><time>{dateTime(message.createdAt)}</time></div></div>)}
         </div>
-        {messages.length === 0 && <div className="prompt-suggestions">{ideas.map((idea) => <button key={idea} onClick={() => onSend(idea)}>{idea} <span>↗</span></button>)}</div>}
-        <form className="chat-input" onSubmit={submit}><input value={input} onChange={(e) => setInput(e.target.value)} placeholder={tank ? "水槽について相談してみましょう" : "先に水槽を登録してください"} aria-label="相談内容"/><button type="submit" disabled={!input.trim() || !tank} aria-label="送信">↑</button></form>
+        {messages.length === 0 && <div className="prompt-suggestions">{ideas.map((idea) => <button key={idea} disabled={!tank || !!chatStatus} onClick={() => onSend(idea)}>{idea} <span>↗</span></button>)}</div>}
+        <ChatStatus status={chatStatus} error={chatError}/>
+        <form className="chat-input" onSubmit={submit}><input value={input} onChange={(e) => setInput(e.target.value)} placeholder={tank ? "水槽について相談してみましょう" : "先に水槽を登録してください"} aria-label="相談内容"/><button type="submit" disabled={!input.trim() || !tank || !!chatStatus} aria-label="送信">↑</button></form>
       </div>
     </div>
   </>;
@@ -610,7 +634,7 @@ function Settings({ onAccount, onReset }: { onAccount: () => void; onReset: () =
   const [notifications, setNotifications] = useState(() => localStorage.getItem("aquma-notifications-v1") !== "off");
   const [units, setUnits] = useState(() => localStorage.getItem("aquma-units-v1") || "metric");
   function toggleNotifications(value: boolean) { setNotifications(value); localStorage.setItem("aquma-notifications-v1", value ? "on" : "off"); }
-  return <><PageHeading eyebrow="PREFERENCES · F-15" title="設定" description="AQUMAの表示やアカウントを管理します。"/><div className="settings-layout"><section className="surface-panel settings-group"><p className="eyebrow">PREFERENCES</p><h2>アプリの設定</h2><button className="settings-row" onClick={onAccount}><span><b>アカウント情報</b><small>名前、メールアドレスを編集</small></span><i>→</i></button><div className="settings-row"><span><b>お知らせ</b><small>記録に関するお知らせ</small></span><label className="switch"><input type="checkbox" checked={notifications} onChange={(e) => toggleNotifications(e.target.checked)}/><i/></label></div><label className="settings-row"><span><b>単位</b><small>水槽寸法・測定値の単位表示</small></span><select value={units} onChange={(e) => { setUnits(e.target.value); localStorage.setItem("aquma-units-v1", e.target.value); }}><option value="metric">メートル法</option><option value="imperial">ヤード・ポンド法</option></select></label><div className="settings-row"><span><b>データ保存</b><small>このブラウザーに保存</small></span><span className="storage-status"><i/> ローカル保存</span></div></section><section className="surface-panel settings-group"><p className="eyebrow">ABOUT AQUMA</p><h2>このアプリについて</h2><div className="about-copy"><Brand/><p>水槽の記録から、変化の理由を見つける。</p><small>バージョン 0.1.0</small><p>水槽と記録はこのブラウザーに保存します。AI相談は別途Ollamaの接続が必要です。</p></div><button className="settings-row danger-row" onClick={onReset}><span><b>サンプルデータに戻す</b><small>現在のローカルデータを初期状態に置き換える</small></span><i>↻</i></button></section></div></>;
+  return <><PageHeading eyebrow="PREFERENCES · F-15" title="設定" description="AQUMAの表示やアカウントを管理します。"/><div className="settings-layout"><section className="surface-panel settings-group"><p className="eyebrow">PREFERENCES</p><h2>アプリの設定</h2><button className="settings-row" onClick={onAccount}><span><b>アカウント情報</b><small>名前、メールアドレスを編集</small></span><i>→</i></button><div className="settings-row"><span><b>お知らせ</b><small>記録に関するお知らせ</small></span><label className="switch"><input type="checkbox" checked={notifications} onChange={(e) => toggleNotifications(e.target.checked)}/><i/></label></div><label className="settings-row"><span><b>単位</b><small>水槽寸法・測定値の単位表示</small></span><select value={units} onChange={(e) => { setUnits(e.target.value); localStorage.setItem("aquma-units-v1", e.target.value); }}><option value="metric">メートル法</option><option value="imperial">ヤード・ポンド法</option></select></label><div className="settings-row"><span><b>データ保存</b><small>このブラウザーに保存</small></span><span className="storage-status"><i/> ローカル保存</span></div></section><section className="surface-panel settings-group"><p className="eyebrow">ABOUT AQUMA</p><h2>このアプリについて</h2><div className="about-copy"><Brand/><p>水槽の記録から、変化の理由を見つける。</p><small>バージョン 0.1.0</small><p>水槽と記録はこのブラウザーに保存します。公開版のAI相談にはWebGPU対応の端末とブラウザーが必要です。</p></div><button className="settings-row danger-row" onClick={onReset}><span><b>サンプルデータに戻す</b><small>現在のローカルデータを初期状態に置き換える</small></span><i>↻</i></button></section></div></>;
 }
 
 function Account({ profile, onSave, onTitle }: { profile: AppData["user"]; onSave: (name: string, email: string) => void; onTitle: () => void }) {

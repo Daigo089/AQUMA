@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "0.2.89",
     "docx": "^9.16.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
