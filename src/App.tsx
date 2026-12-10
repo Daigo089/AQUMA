@@ -74,7 +74,7 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow: string;
   return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action}</div>;
 }
 function TankArt({ tank, className = "" }: { tank: Tank; className?: string }) {
-  return <div className={`tank-art art-${tank.style} ${tank.photo ? "has-photo" : ""} ${className}`} style={tank.photo ? { backgroundImage: `url(${tank.photo})`, backgroundSize: "cover", backgroundPosition: "center center", backgroundRepeat: "no-repeat" } : undefined} aria-label={`${tank.name}の水槽写真エリア`} role="img"><span className="art-glow"/><span className="art-plant plant-one"/><span className="art-plant plant-two"/><span className="art-fish"/><span className="art-caption">{tank.photo ? "" : "AQUARIUM PHOTO"}</span></div>;
+  return <div className={`tank-art art-${tank.style} ${tank.photo ? "has-photo" : ""} ${className}`} style={tank.photo ? { backgroundImage: `url(${tank.photo})` } : undefined} aria-label={`${tank.name}の水槽写真エリア`} role="img"><span className="art-glow"/><span className="art-plant plant-one"/><span className="art-plant plant-two"/><span className="art-fish"/><span className="art-caption">{tank.photo ? "" : "AQUARIUM PHOTO"}</span></div>;
 }
 
 export default function App() {

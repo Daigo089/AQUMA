@@ -4,3 +4,22 @@
 .field input[type=file]{height:auto;min-height:35px;padding:7px;color:#94b1b0;font-size:8px}
 .upload-preview{display:block;max-width:min(100%,440px);max-height:180px;object-fit:cover;border:1px solid var(--line)}
 .field-hint{color:#718f95;font-size:7px}
+
+@media (min-width:761px) {
+  .tank-home-screen:has(.tank-home-art.has-photo) {
+    height: auto;
+    overflow: visible;
+  }
+
+  .tank-home-main:has(.tank-home-art.has-photo) {
+    height: auto;
+    grid-template-rows: auto;
+    align-self: start;
+  }
+
+  .tank-home-art.has-photo {
+    height: clamp(260px, 62vh, 680px);
+    background-size: contain;
+    background-color: #071b2a;
+  }
+}
