@@ -659,3 +659,22 @@ summary:active {
   .calendar-day-tags{flex-direction:column;gap:2px}
   .calendar-day-tags .calendar-tag{padding:1px 3px;font-size:9px}
 }
+
+.tank-icon-symbol{display:inline-grid;place-items:center;flex:none;min-width:1.1em;font-size:1.15em;line-height:1}
+.tank-sidebar-thumb.tank-icon-symbol{font-size:19px}
+.tank-title-button h3 .tank-icon-symbol{margin-inline-end:5px}
+.tank-icon-field{min-width:0;margin:0}
+.tank-icon-field legend{padding:0 5px;color:#c4dbd8;font-size:13px}
+.tank-icon-options{display:flex;flex-wrap:wrap;gap:7px}
+.tank-icon-options label{position:relative;cursor:pointer}
+.tank-icon-options input{position:absolute;width:1px;height:1px;opacity:0}
+.tank-icon-option{
+  display:grid;justify-items:center;align-content:center;gap:5px;
+  min-width:64px;min-height:58px;padding:6px;border:1px solid var(--line);
+  border-radius:8px;background:#0d2838;color:#c9dfdc;font-size:11px;
+}
+.tank-icon-option .tank-icon-symbol{font-size:20px}
+.tank-icon-option .tiny-tank{align-self:center;margin-block:5px}
+.tank-icon-options input:checked + .tank-icon-option{border-color:var(--aqua);background:#1a4652}
+.tank-icon-options input:focus-visible + .tank-icon-option{outline:2px solid var(--aqua);outline-offset:2px}
+.profile-settings{margin-top:16px}
