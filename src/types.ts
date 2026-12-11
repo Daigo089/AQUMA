@@ -23,6 +23,7 @@ export interface Tank {
   volume: number;
   startedAt: string;
   nextWaterChangeDate?: string;
+  dismissedWaterChangeRecord?: string;
   livestock: string;
   livestockItems?: Array<{ id: string; name: string; temperatureMin?: number; temperatureMax?: number }>;
   plants: string;
