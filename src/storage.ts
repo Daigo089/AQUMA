@@ -2,9 +2,27 @@ import { createInitialData } from "./data";
 import type { AppData, ChatMessage, UserProfile } from "./types";
 
 const DATA_KEY = "aquma-app-data-v1";
+const LAST_TANK_KEY = "aquma-last-tank-v1";
 const PROFILE_KEY = "aquma-profile-v1";
 const CHAT_HISTORY_KEY = "aquma-chat-history-v1";
 const CHAT_MEMORY_KEY = "aquma-chat-memory-v1";
+
+export function loadLastTankId(): string | null {
+  try {
+    return localStorage.getItem(LAST_TANK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastTankId(tankId: string | undefined): void {
+  try {
+    if (tankId) localStorage.setItem(LAST_TANK_KEY, tankId);
+    else localStorage.removeItem(LAST_TANK_KEY);
+  } catch (error) {
+    console.warn("AQUMA last tank could not be saved", error);
+  }
+}
 
 export function loadChatHistory(): Record<string, ChatMessage[]> {
   try {

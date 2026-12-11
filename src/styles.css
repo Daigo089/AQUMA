@@ -493,6 +493,14 @@ button.quick-record-item{width:100%;text-align:left;color:#17353b;font:inherit;c
 .memo-dialog .panel-title-row{align-items:center}
 .memo-dialog .icon-button{width:40px;height:40px;font-size:22px}
 .memo-dialog form{display:grid;gap:14px}
+.care-dialog{width:min(calc(100% - 24px),560px)}
+.care-task-options{min-width:0;margin:0;padding:0;border:0}
+.care-task-options legend{margin-bottom:8px}
+.care-task-option{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:13px}
+.care-task-option:has(:checked){background:var(--surface-2);border-color:var(--aqua)}
+.care-task-option input{flex:none;margin:0;accent-color:var(--aqua)}
+.care-cleaning-note{display:grid;gap:6px;padding:10px;border-radius:8px;background:var(--surface-2);font-size:13px}
+.care-cleaning-note p{margin:0}
 .memo-dialog textarea{min-height:130px;resize:vertical}
 @media(min-width:761px){
   .tank-home-aside{grid-template-rows:minmax(0,1fr) 54px 54px}
@@ -715,6 +723,7 @@ body:has(.calendar-screen),.app-frame:has(.calendar-screen){min-height:0}
 .water-chart svg{display:block;width:100%;height:auto}
 .water-chart svg text{fill:var(--muted);font-size:12px}
 .water-chart-line{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.care-task-counts{display:flex;flex-wrap:wrap;gap:4px 12px;margin:8px 0 0;padding:0;list-style:none;font-size:12px}
 .water-chart-overflow{margin:4px 0 0;font-size:12px}
 .water-chart-band{opacity:.18}
 .water-change-band{fill:#116782;background:#116782}
@@ -769,9 +778,6 @@ body:has(.calendar-screen),.app-frame:has(.calendar-screen){min-height:0}
 .tank-icon-illustration{display:inline-block;width:28px;height:28px;flex:none;border-radius:50%;background-image:url("./fish-icon-atlas.png");background-size:500% 500%;background-repeat:no-repeat}
 .tank-icon-symbol{display:inline-grid;width:28px;height:28px;flex:none;place-items:center;border-radius:50%;background:var(--surface-2);font-size:19px;line-height:1}
 .tank-sidebar-thumb.tank-icon-illustration,.tank-sidebar-thumb.tank-icon-symbol{width:34px;height:34px}
-.tank-collection-list{display:grid;gap:6px;padding:8px}
-.tank-collection-item{border-color:var(--line);background:var(--surface)}
-.tank-collection-item:hover{background:var(--surface-2)}
 .record-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
 .record-toolbar select{min-width:150px;flex:0 1 auto}
 .record-list-page{display:grid;gap:0;padding:0 14px}
@@ -1179,9 +1185,4 @@ body:has(.calendar-screen),.app-frame:has(.calendar-screen){min-height:0}
 .livestock-temperature summary{cursor:pointer}
 .livestock-temperature-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
 .livestock-temperature-fields input{width:100%;min-width:0}
-.water-temperature-summary{display:grid;gap:6px;padding-top:8px;border-top:1px solid var(--line);font-size:13px}
-.water-temperature-summary p,.water-temperature-summary ul{margin:0}
-.water-temperature-summary ul{padding-inline-start:18px}
-.water-temperature-summary small{color:var(--muted)}
-.water-temperature-summary .button{justify-self:start}
-.water-temperature-notice{color:#91501b}
+.water-temperature-summary{margin:0;padding-top:8px;border-top:1px solid var(--line);font-size:13px}

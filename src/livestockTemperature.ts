@@ -28,9 +28,3 @@ export function livestockTemperatureRange({ name, temperatureMin, temperatureMax
   const species = name.normalize("NFKC").replace(/\s*\d+\s*(?:匹|尾)\s*$/, "").trim();
   return Object.hasOwn(referenceRanges, species) ? referenceRanges[species] : undefined;
 }
-
-export function temperatureStatus(value: number, { min, max }: TemperatureRange) {
-  if (value < min) return { outside: true, label: min - value <= 1 ? "水温が少し低いです" : "水温が低いです" };
-  if (value > max) return { outside: true, label: value - max <= 1 ? "水温が少し高いです" : "水温が高いです" };
-  return { outside: false, label: "水温は目安の範囲内です" };
-}

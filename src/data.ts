@@ -1,4 +1,4 @@
-import type { AppData, AquariumRecord, RecordKind, Tank } from "./types";
+import type { AppData, AquariumRecord, CareTask, RecordKind, Tank } from "./types";
 
 const day = (offset: number, hour = 9, minute = 0) => {
   const date = new Date();
@@ -77,3 +77,14 @@ export function createInitialData(): AppData {
 export const kindLabels: Record<RecordKind, string> = {
   water: "水換え", care: "メンテナンス", feeding: "餌やり", observation: "観察", measurement: "水質測定", note: "メモ",
 };
+
+export const careTaskLabels: Record<CareTask, string> = {
+  filter: "フィルター掃除",
+  algae: "コケ取り",
+  substrate: "底床掃除",
+  plants: "水草の手入れ",
+  equipment: "機材の点検・交換",
+  other: "その他の手入れ",
+};
+
+export const careTasks = Object.keys(careTaskLabels) as CareTask[];
