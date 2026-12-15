@@ -1,0 +1,79 @@
+AQUMA　開発と本番公開の手順
+
+普段は develop で作業します。公開するときだけ GitHub 上で develop の変更を main に取り込みます。
+
+  develop  開発用。ここに push しても本番サイトは更新されません。
+  main     本番用。ここに変更が入ると GitHub Actions がビルドと公開を開始します。
+
+ファイル保存は作業中の内容を端末に残す操作です。commit は変更を履歴に残し、push はその履歴を GitHub に送ります。pull は GitHub の変更を手元に取り込みます。
+
+1．作業を始める
+
+VS Code の「ターミナル」→「新しいターミナル」で、次を1行ずつ実行します。
+
+  git status -sb
+
+先頭が「## develop...origin/develop」なら開発用です。下に M や ?? の行があれば、手元にまだコミットしていないファイルがあります。今回のように develop で作業途中なら、そのまま続けられます。別ブランチに変更が残っている場合は、切り替える前に内容を確認します。
+
+変更がない状態から始めるときは次を実行します。
+
+  git switch develop
+  git pull --ff-only origin develop
+  npm run dev
+
+初めて使う環境で依存パッケージが入っていなければ、npm run dev の前に npm ci を実行します。Codespaces では「ポート」タブの 5173 をブラウザーで開きます。編集して保存すると開発画面に反映されます。サーバーを止めるには Ctrl+C を押します。
+
+2．変更を GitHub の開発用ブランチに保存する
+
+例として、写真の表示を修正した場合は次のように進めます。ファイル名と説明は変更内容に合わせてください。
+
+  git status -sb
+  git diff -- src/photo.css
+  git add -- src/photo.css
+  git diff --cached
+  git commit -m "スマホで水槽写真の全体が見えるように調整"
+  git push origin develop
+
+git add で次のコミットに含めるファイルを選びます。複数ある場合は必要なファイルごとに git add します。差分表示を閉じるには q を押します。途中でエラーが出た場合は、原因を確認してから次に進みます。
+
+VS Code の画面からでも同じ操作ができます。左下が develop であることを確認し、「ソース管理」で対象ファイルの横の「＋」を押します。説明を入力して「コミット」し、「…」メニューから「プッシュ」を選びます。
+
+GitHub で確認する場所
+https://github.com/Daigo089/AQUMA/tree/develop
+
+3．完成した変更を本番に公開する
+
+① develop で npm run build を実行し、エラーなく完了することを確認します。開発画面で変更箇所を試し、必要な変更をすべてコミット・プッシュします。
+
+② 次の比較ページを開きます。
+https://github.com/Daigo089/AQUMA/compare/main...develop
+
+③ 取り込み先が base: main、変更元が compare: develop であることを確認します。「Files changed」などで差分全体を確認します。前回の公開以降に develop に入った変更がすべて対象です。初回はブランチを分ける前の開発分も含まれます。
+
+④ 「Create pull request」を押し、変更内容と確認したことを書いて作成します。この段階で公開は始まりません。
+
+⑤ 公開してよければ「Create a merge commit」方式で「Merge pull request」→「Confirm merge」を選びます。継続利用する develop は削除しません。
+
+⑥ 次のページで main の「Deploy to GitHub Pages」が緑のチェックになるまで確認します。失敗した場合は赤い項目を開き、ログを確認します。
+https://github.com/Daigo089/AQUMA/actions/workflows/pages.yml
+
+⑦ 成功した実行の公開先リンクから本番サイトを開き、変更箇所を確認します。開発画面と本番サイトはURLが異なるため、ブラウザー内の水槽データも別々です。
+
+4．公開後、次の作業に備える
+
+未コミットの変更がない状態で、公開時のマージ履歴を develop に取り込みます。
+
+  git switch develop
+  git pull --ff-only origin develop
+  git fetch origin
+  git merge --ff-only origin/main
+  git push origin develop
+
+この方法なら手元で main に切り替えずに作業できます。公開後に別の開発が進み fast-forward できない場合は、強制的な上書きを避け、git status と git log --oneline --graph --all -15 で分岐を確認します。
+
+5．困ったとき
+
+・保存したのに GitHub に変更がない場合は、git status -sb で未コミットのファイルや ahead（未プッシュのコミット）がないか確認します。
+・GitHub に変更があるのに本番が変わらない場合は、develop へのプッシュ、main へのマージ、Actions の公開成功のどこまで進んだか確認します。
+・公開した変更を戻したい場合は、GitHub でマージ済みのプルリクエストを開き、「Revert」が使える場合は取り消し用のプルリクエストを作成します。差分を確認して main にマージすると再公開されます。取り消し後は develop にもその履歴を取り込みます。
+・main に直接プッシュすると公開処理が始まります。日常の作業は develop で行い、手動の「Run workflow」は通常使いません。

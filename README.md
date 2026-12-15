@@ -1,5 +1,7 @@
 # AQUMA
 AquariumManagerの略。
+開発は `develop`、本番公開は `main` を使います。[変更の保存と本番公開の手順](text/開発と本番公開の手順.txt)
+
 
 ## GitHub Codespacesで開発する
 
@@ -17,14 +19,18 @@ AquariumManagerの略。
 - Vite開発サーバーにOllama中継API（接続状態、チャット）を追加し、ローカルAIの起動方法とデータ送信先をREADMEに記載しました。
 - 企画書、要件定義、用語、データ項目、機能・非機能要件、制作手順の資料を `text/` に整理しました。従来のルート直下の制作手順書は `text/` に移動しました。
 
+## AI相談を使う
+
+`npm run dev` で起動し、水槽を選んで「AIに相談」から質問を送ります。初回はモデルの取得にインターネット接続が必要です。開発版と公開版のどちらも、WebGPU対応の端末とブラウザーで動作します。別端末から開発版を開く場合は、CodespacesのHTTPS転送URLなどを使用してください。
+
 ## Ollamaを使ったローカルAI（Codespaces試作）
 
-AI相談はCodespace内で起動したOllamaへ接続します。外部AIサービスのAPIキーは不要です。質問と水槽情報はGitHub Codespaceへ送られ、そこでモデル処理されます。
+`npm run dev:ollama` で起動すると、AI相談はCodespace内で起動したOllamaへ接続します。外部AIサービスのAPIキーは不要です。質問と水槽情報はGitHub Codespaceへ送られ、そこでモデル処理されます。
 
 1. CodespaceのターミナルでOllamaをインストールします（公式手順: https://ollama.com/download）。
-2. AI相談で使うモデルを取得します: `ollama pull qwen3-vl:2b`
-3. ターミナルAで `ollama serve` を起動したままにします。
-4. ターミナルBで `npm run dev` を実行します。
+2. ターミナルAで `ollama serve` を起動したままにします。
+3. AI相談で使うモデルを取得します: `ollama pull qwen3-vl:2b`
+4. ターミナルBで `npm run dev:ollama` を実行します。
 5. モデル名を変える場合は `AQUMA_OLLAMA_MODEL` を指定します。既定値は `qwen3-vl:2b` です。
 
 AQUMAの開発サーバーが `/api/ai/chat` をOllamaのHTTP APIへ中継します。状態確認は `/api/ai/status` です。AI未起動・モデル未取得時はAI相談を利用できません。Ollamaモデルの応答は誤る可能性があるため、内容を確認してください。
@@ -35,6 +41,6 @@ AQUMAの開発サーバーが `/api/ai/chat` をOllamaのHTTP APIへ中継しま
 
 GitHubのリポジトリで **Settings → Pages → Build and deployment → Source** を **GitHub Actions** に設定します。**Actions → Deploy to GitHub Pages** からワークフローを実行できます。設定後は `main` へのpushでも再公開されます。
 
-同じ公開URLをスマホやPCで開けます。タイトル画面の「タップしてはじめる」から水槽一覧に進みます。水槽と記録はブラウザーごとに保存されます。別端末への同期はなく、ブラウザーのサイトデータを消すと記録も消えます。
+同じ公開URLをスマホやPCで開けます。起動時は最後に選択した水槽のホームが開きます。水槽の切り替えと追加はPCの左サイドバー、スマホのヘッダーメニューから行えます。水槽と記録はブラウザーごとに保存されます。別端末への同期はなく、ブラウザーのサイトデータを消すと記録も消えます。
 
-公開版のAI相談はWebGPU対応ブラウザー内で実行します。初回の相談時にQwen2.5のモデルをダウンロードします。APIキーは不要で、質問や水槽の記録は端末内で処理します。
+公開版のAI相談はWebGPU対応ブラウザー内で実行します。初回の相談時に軽量なQwen2.5 0.5Bモデルをダウンロードします。以降はブラウザーに保存されたモデルを再利用します。APIキーは不要で、質問や水槽の記録は端末内で処理します。

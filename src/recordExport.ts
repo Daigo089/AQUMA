@@ -14,34 +14,3 @@ export async function createRecordsExcel(rows: string[][]) {
     },
   ).toBlob();
 }
-
-export async function createRecordsWord(rows: string[][], date: string) {
-  const { Document, HeadingLevel, Packer, PageOrientation, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import("docx");
-  const createRow = (values: string[], header = false) => new TableRow({
-    tableHeader: header,
-    children: values.map((value) => new TableCell({
-      children: value.split(/\r\n|\r|\n/).map((line) => new Paragraph({
-        children: [new TextRun({ text: line, size: 20, bold: header })],
-      })),
-    })),
-  });
-
-  return Packer.toBlob(new Document({
-    sections: [{
-      properties: {
-        page: {
-          size: { orientation: PageOrientation.LANDSCAPE },
-          margin: { top: 720, bottom: 720, left: 720, right: 720 },
-        },
-      },
-      children: [
-        new Paragraph({ text: "AQUMA 水槽記録", heading: HeadingLevel.HEADING_1 }),
-        new Paragraph(`出力日：${date} ／ ${rows.length}件`),
-        new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
-          rows: [createRow(headers, true), ...rows.map((row) => createRow(row))],
-        }),
-      ],
-    }],
-  }));
-}

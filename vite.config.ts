@@ -28,12 +28,18 @@ const localAi = {
           body += chunk;
           if (body.length > 12_000_000) throw new Error("送信データが大きすぎます。");
         }
-        const input = JSON.parse(body) as { message?: string; context?: string };
+        const input = JSON.parse(body) as { message?: string; context?: string; previousMessages?: unknown };
         if (!input.message?.trim()) throw new Error("質問を入力してください。");
+        const previousMessages = Array.isArray(input.previousMessages)
+          ? input.previousMessages.slice(-4)
+              .filter((item): item is { role: "user" | "assistant"; content: string } =>
+                (item?.role === "user" || item?.role === "assistant") && typeof item.content === "string")
+              .map(({ role, content }) => ({ role, content: content.slice(0, 360) }))
+          : [];
         const prompt = `あなたはAQUMAの水槽管理相談アシスタントです。原因を断定せず、確認事項と安全な対応候補を簡潔な日本語で答えてください。魚の病気の確定診断や危険な薬剤指示はしないでください。\n水槽情報・記録:\n${(input.context ?? "").slice(0, 7000)}\n質問:\n${input.message.slice(0, 2500)}`;
         const result = await fetch(`${ollama}/api/chat`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model, stream: false, options: { num_ctx: 4096, num_predict: 700 }, messages: [{ role: "user", content: prompt }] }),
+          body: JSON.stringify({ model, stream: false, options: { num_ctx: 4096, num_predict: 700 }, messages: [...previousMessages, { role: "user", content: prompt }] }),
         });
         const payload = await result.json() as { message?: { content?: string }; error?: string };
         if (!result.ok) throw new Error(payload.error || "AIに接続できません。起動状態を確認してください。");
@@ -48,7 +54,7 @@ const localAi = {
 
 const devPort = 5173;
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
   const { CODESPACE_NAME, GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN } = process.env;
   const codespacesHostname =
     CODESPACE_NAME && GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
@@ -57,7 +63,7 @@ export default defineConfig(() => {
 
   return {
     base: "./",
-    plugins: [react(), localAi],
+    plugins: [react(), ...(command === "serve" && mode === "ollama" ? [localAi] : [])],
     server: {
       port: devPort,
       strictPort: Boolean(codespacesHostname),

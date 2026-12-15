@@ -1,0 +1,40 @@
+AQUMA データ設計書（現行版）
+基準日  2026年12月11日
+対象    AQUMA 0.1.0（現行の作業ツリー）
+
+1. 保存モデル
+ブラウザーのlocalStorageに格納する。水槽・記録は単一のAppData JSONで管理する。通常のUIではサーバーのユーザーIDや認証セッションを使用しない。型とオプション項目の正本は src/types.ts。
+
+2. 保存キー
+キー                              型・内容
+aquma-app-data-v1                  AppData JSON。version=1、user、tanks、records、任意のshowWelcomeNotice。
+aquma-profile-v1                   UserProfile JSON。name、email、createdAt。読み込み時にAppDataのuserより優先。
+aquma-last-tank-v1                 最後に表示対象となった水槽IDの文字列。水槽0件時に削除。
+aquma-chat-history-v1              会話キー → ChatMessage[] のJSON。
+aquma-chat-thread-settings-v1      会話キー → {title?, pinned?} のJSON。
+aquma-chat-memory-v1               水槽ID → 相談メモ文字列のJSON。
+aquma-last-visit-v1                最終訪問のUNIX時刻（ミリ秒）を文字列で保存。
+aquma-notifications-v1             水換え通知設定。on／off。未設定時は有効。
+aquma-units-v1                     metric／imperial。利用者が選択した単位設定。
+
+3. 水槽（Tank）
+- 識別と表示。id、name、任意のnameReading、waterType、icon、iconPhoto、style。waterTypeの未設定時は淡水。styleはforest／river／ocean。
+- 寸法と日付。sizeは旧形式の寸法文字列。lengthCm（画面上の幅）、widthCm（奥行き）、heightCm（高さ）はcm単位の文字列。volumeはL単位の数値。startedAtとnextWaterChangeDateは日付文字列で、未入力のstartedAtは空文字列。createdAtは登録処理の日時。
+- 飼育内容。livestock、plants、equipment、descriptionは文字列。livestockItemsはid・nameと任意のtemperatureMin／temperatureMaxを持つ配列。
+- 機材・製品。フィルター方式と各機材・添加剤の有無、メーカー・型番や製品名相当の文字列を保存する。otherEquipmentItemsはid・name・detailsを持つ配列。
+- 添付。photoとiconPhotoは任意のデータURL。
+
+4. 記録（AquariumRecord）
+- idで識別し、tankIdで対象Tankに関連付ける。水槽削除後も参照元の記録を保持する。
+- kindはwater（水換え）、care（メンテナンス）、feeding（餌やり）、observation（観察）、measurement（水質測定）、note（メモ）。
+- careTaskはメンテナンスの任意項目。filter、algae、substrate、plants、equipment、otherのいずれか。既存記録の省略値は未分類として扱う。
+- titleとdetailは文字列。dateは記録の対象日時、createdAtは作成日時用フィールド、updatedAtは更新日時。通常の新規フォームではcreatedAtに入力した記録日時が設定される。
+- temperatureは℃、phは単位なし、ammonia／nitrite／nitrateはmg/L。未測定値は省略する。moodは「元気」「少し気になる」「要観察」のいずれか。photoは任意のデータURL。
+- archivedは任意の論理削除フラグ。trueなら通常の記録表示・集計・出力から除外。
+
+5. 会話と日時
+ChatMessageはid、role（user／assistant）、text、createdAtを持つ。会話履歴・名前・固定状態は会話キー、水槽別の相談メモは水槽IDを使用する。作成IDは接頭辞＋時刻＋乱数。日時は原則ISO文字列で保存し、日別集計と表示では端末のローカル日付を用いる。
+
+6. 互換性と状態の扱い
+version=1と必要な配列を検査する。読み込み時は旧来のlevel／xp／xpAwarded／xpAwardsを除去する。古い水槽の任意項目が欠けていても表示・編集時の既定値で扱う。水槽削除に伴う記録・会話の連鎖削除は行われない。サンプルへの置き換えは水槽と記録に適用され、プロフィールおよび会話の独立キーは残る。
+既存の「テーブル設計・画面別データ項目.txt」はDB移行の設計案。本書はブラウザー内の現行保存構造を対象とする。

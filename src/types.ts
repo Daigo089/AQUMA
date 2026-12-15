@@ -1,13 +1,18 @@
 import type { TankIconId } from "./tankIcons";
 
-export type ScreenId = "F-1" | "F-6" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17";
+export type ScreenId = "F-1" | "F-2" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17" | "F-18" | "F-19";
 
 export type RecordKind = "water" | "care" | "feeding" | "observation" | "measurement" | "note";
+
+export type CareTask = "filter" | "algae" | "substrate" | "plants" | "equipment" | "other";
+
+export type TankWaterType = "freshwater" | "saltwater";
 
 export interface Tank {
   id: string;
   name: string;
   nameReading?: string;
+  waterType?: TankWaterType;
   icon?: TankIconId;
   iconPhoto?: string;
   style: "forest" | "river" | "ocean";
@@ -17,8 +22,10 @@ export interface Tank {
   heightCm?: string;
   volume: number;
   startedAt: string;
+  nextWaterChangeDate?: string;
+  dismissedWaterChangeRecord?: string;
   livestock: string;
-  livestockItems?: Array<{ id: string; name: string }>;
+  livestockItems?: Array<{ id: string; name: string; temperatureMin?: number; temperatureMax?: number }>;
   plants: string;
   equipment: string;
   otherEquipmentItems?: Array<{ id: string; name: string; details: string }>;
@@ -48,6 +55,7 @@ export interface AquariumRecord {
   id: string;
   tankId: string;
   kind: RecordKind;
+  careTask?: CareTask;
   title: string;
   detail: string;
   date: string;
@@ -71,6 +79,7 @@ export interface UserProfile {
 
 export interface AppData {
   version: number;
+  showWelcomeNotice?: boolean;
   user: UserProfile;
   tanks: Tank[];
   records: AquariumRecord[];

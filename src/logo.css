@@ -2,4 +2,4 @@
 .brand-compact .brand-image{width:28px;height:28px}
 .auth-card .brand-image{width:36px;height:36px}
 .splash-screen .brand-image{width:66px;height:66px}
-@media(max-width:760px){.brand-compact .brand-image{width:28px;height:28px}.splash-screen .brand-image{width:54px;height:54px}}
+@media (width < 761px) and (hover: none), (width < 761px) and (pointer: coarse), (width < 761px) and (pointer: none){.brand-compact .brand-image{width:28px;height:28px}.splash-screen .brand-image{width:54px;height:54px}}
