@@ -2118,6 +2118,22 @@ body:has(.app-frame.is-onboarding) { padding-bottom: 0; }
   .app-frame .splash-screen.splash-logo-only {
     height: 100%;
     min-height: 0;
+    color-scheme: light;
+    background: linear-gradient(160deg, #ffffff, #eefbfb 60%, #e4f6fa);
+  }
+
+  .splash-logo-only .title-water-glow {
+    background: radial-gradient(ellipse at 50% 65%, #c9edf3, transparent 60%);
+  }
+
+  .splash-logo-only .title-logo-wrap {
+    background: #edfafa;
+    filter: none;
+  }
+
+  .splash-logo-only .splash-logo-image {
+    opacity: .8;
+    filter: brightness(1.16) saturate(.86);
   }
 }
 
