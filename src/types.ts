@@ -1,6 +1,6 @@
 import type { TankIconId } from "./tankIcons";
 
-export type ScreenId = "F-1" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17";
+export type ScreenId = "F-1" | "F-2" | "F-7" | "F-8" | "F-9" | "F-10" | "F-11" | "F-12" | "F-13" | "F-14" | "F-16" | "F-17" | "F-18" | "F-19";
 
 export type RecordKind = "water" | "care" | "feeding" | "observation" | "measurement" | "note";
 

@@ -75,3 +75,44 @@ export async function answerWithBrowserAi(
   if (!answer) throw new Error("AIから回答を受け取れませんでした。もう一度お試しください。");
   return answer;
 }
+
+export async function analyzeRecordPhoto(
+  photo: string,
+  setStatus: (status: string) => void,
+  signal: AbortSignal,
+) {
+  if (!navigator.gpu) throw new Error("写真解析にはWebGPU対応のブラウザーと端末が必要です。");
+
+  const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
+  signal.throwIfAborted();
+  const engine = await CreateMLCEngine("Phi-3.5-vision-instruct-q4f16_1-MLC", {
+    initProgressCallback: ({ progress }) => {
+      if (!signal.aborted) setStatus(`画像解析モデルを準備しています… ${Math.floor(progress * 100)}%`);
+    },
+  });
+  const interrupt = () => { void engine.interruptGenerate().catch(() => undefined); };
+  signal.addEventListener("abort", interrupt, { once: true });
+
+  try {
+    signal.throwIfAborted();
+    setStatus("写真を解析しています…");
+    const result = await engine.chat.completions.create({
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: photo } },
+          { type: "text", text: "水槽管理の観察記録用に、この写真で実際に確認できるものと様子だけを、日本語で簡潔に2〜3文にまとめてください。写真から分からない作業、測定値、病気、生体の種類は推測しないでください。確認できることがなければその旨を書いてください。見出しや前置きは不要です。" },
+        ],
+      }],
+      temperature: 0.2,
+      max_tokens: 180,
+    });
+    signal.throwIfAborted();
+    const text = result.choices[0]?.message.content?.trim();
+    if (!text) throw new Error("写真から下書きを作成できませんでした。");
+    return text;
+  } finally {
+    signal.removeEventListener("abort", interrupt);
+    await engine.unload().catch(() => undefined);
+  }
+}

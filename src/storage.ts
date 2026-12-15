@@ -84,7 +84,7 @@ export function saveChatMemories(memories: Record<string, string>): boolean {
   catch (error) { console.error("AQUMA chat memory could not be saved", error); return false; }
 }
 
-function loadProfile(): UserProfile | undefined {
+export function loadProfile(): UserProfile | undefined {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
     if (!raw) return;
