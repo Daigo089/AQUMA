@@ -1,5 +1,7 @@
 # AQUMA
 AquariumManagerの略。
+開発は `develop`、本番公開は `main` を使います。[変更の保存と本番公開の手順](text/開発と本番公開の手順.txt)
+
 
 ## GitHub Codespacesで開発する
 
