@@ -1,8 +1,9 @@
-import { analyzeRecordPhoto, answerWithBrowserAi, modelDownloadStatus } from "./browserAi";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { analyzeRecordPhoto, answerPhotoChat, answerWithBrowserAi, modelDownloadStatus } from "./browserAi";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { answerTankOverview, buildTankChatContext } from "./tankChatContext";
 import { careTaskLabels, careTasks, createSampleData, kindLabels } from "./data";
 import { loadChatHistory, loadChatMemories, loadChatThreadSettings, loadData, loadLastTankId, loadProfile, saveChatHistory, saveChatMemories, saveChatThreadSettings, saveData, saveLastTankId, saveProfile, type ChatThreadSettings } from "./storage";
-import type { AppData, AquariumRecord, CareTask, ChatMessage, RecordKind, ScreenId, Tank, TankWaterType } from "./types";
+import type { AppData, AquariumRecord, CalendarPlan, CalendarRepeatFrequency, CareTask, ChatMessage, RecordKind, ScreenId, Tank, TankWaterType } from "./types";
 import { livestockTemperatureRange, splitLivestockNames } from "./livestockTemperature";
 import { createRecordsExcel } from "./recordExport";
 import { tankIconOptions, tankIcons, type TankIconId } from "./tankIcons";
@@ -23,7 +24,7 @@ const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
 const screenNames: Record<ScreenId, string> = {
   "F-1": "起動画面", "F-2": "初回の水槽登録案内",
   "F-7": "水槽登録・編集画面", "F-8": "水槽ホーム画面", "F-9": "記録一覧画面", "F-10": "記録追加・編集画面",
-  "F-11": "記録詳細画面", "F-12": "AIチャット画面", "F-13": "データグラフ画面", "F-14": "AI分析結果・対応記録画面", "F-16": "プロフィール画面", "F-17": "カレンダー", "F-18": "水槽詳細画面", "F-19": "水槽管理",
+  "F-11": "記録詳細画面", "F-12": "AIチャット画面", "F-13": "データグラフ画面", "F-14": "AI分析結果・対応記録画面", "F-16": "プロフィール画面", "F-17": "カレンダー", "F-18": "水槽詳細画面", "F-19": "水槽管理", "F-20": "月別の記録",
 };
 
 const pageLinks: { screen: ScreenId; label: string; icon: string }[] = [
@@ -33,9 +34,9 @@ const pageLinks: { screen: ScreenId; label: string; icon: string }[] = [
   { screen: "F-13", label: "グラフ", icon: "⌁" },
 ];
 const desktopNavigation = [
-  { screen: "F-12", label: "チャット" },
-  { screen: "F-19", label: "水槽管理" },
-  { screen: "F-17", label: "カレンダー" },
+  { screen: "F-12", label: "チャット", icon: "M4 5h16v11H9l-5 4V5Zm4 4h8m-8 3h5" },
+  { screen: "F-19", label: "水槽管理", icon: "M3 5h18v14H3zM3 10c3-2 5 2 9 0s6 2 9 0m-13 5h1m6 0h1" },
+  { screen: "F-17", label: "カレンダー", icon: "M4 5h16v15H4zM8 3v4m8-4v4M4 9h16m-12 4h1m3 0h1m3 0h1" },
 ] as const;
 
 type DesktopTheme = "light" | "dark";
@@ -68,7 +69,7 @@ function isMobileOnlyPage(screen: ScreenId) {
 }
 
 function isDesktopOnlyPage(screen: ScreenId) {
-  return screen === "F-18" || screen === "F-19";
+  return screen === "F-18" || screen === "F-19" || screen === "F-20";
 }
 
 function availableScreen(screen: ScreenId): ScreenId {
@@ -127,6 +128,12 @@ function snapshotToData(source: CanvasImageSource, width: number, height: number
 }
 
 function Icon({ children }: { children: ReactNode }) { return <span className="icon" aria-hidden="true">{children}</span>; }
+function SidebarMenuIcon({ path }: { path: string }) {
+  return <svg className="sidebar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={path}/>
+  </svg>;
+}
 function Brand({ compact = false }: { compact?: boolean }) { return <span className={`brand ${compact ? "brand-compact" : ""}`}><span className="brand-image" style={{ backgroundImage: `url(${logoImage})` }} aria-hidden="true"/><b>AQUMA</b></span>; }
 function Button({ children, variant = "secondary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
   return <button className={`button button-${variant} ${className}`} {...props}>{children}</button>;
@@ -193,7 +200,12 @@ export default function App() {
   const [recordId, setRecordId] = useState("");
   const [editTankId, setEditTankId] = useState("");
   const [editRecordId, setEditRecordId] = useState("");
+  const recordPhotoInput = useRef<HTMLInputElement>(null);
+  const recordPhotoFile = useRef<File | undefined>(undefined);
   const [newRecordKind, setNewRecordKind] = useState<RecordKind>("observation");
+  useEffect(() => {
+    if (screen !== "F-10") recordPhotoFile.current = undefined;
+  }, [screen]);
   const [toast, setToast] = useState("");
   const [notifications, setNotifications] = useState<string[]>([]);
   const [showReturnGreeting, setShowReturnGreeting] = useState(false);
@@ -213,6 +225,7 @@ export default function App() {
   const [chatThreadSettings, setChatThreadSettings] = useState(loadChatThreadSettings);
   const [chatMemories, setChatMemories] = useState<Record<string, string>>(() => loadChatMemories());
   const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const [historyMonth, setHistoryMonth] = useState(() => new Date());
   const [calendarMonth, setCalendarMonth] = useState(calendarDate);
   const [calendarTank, setCalendarTank] = useState("");
 
@@ -380,7 +393,12 @@ export default function App() {
     setScreen("F-1");
   }
   function startTankForm(id = "") { setEditTankId(id); navigate("F-7"); }
-  function startRecordForm(id = "", kind: RecordKind = "observation") { setEditRecordId(id); setNewRecordKind(kind); navigate("F-10"); }
+  function startRecordForm(id = "", kind: RecordKind = "observation", file?: File) {
+    recordPhotoFile.current = file;
+    setEditRecordId(id);
+    setNewRecordKind(kind);
+    navigate("F-10");
+  }
   function openCalendar(id: string) {
     setTankId(id);
     showTankCalendar(id);
@@ -433,7 +451,9 @@ export default function App() {
   }
   function addQuickRecord(tankId: string, kind: RecordKind, detail = "") {
     const timestamp = new Date().toISOString();
-    addRecord({ id: uid("record"), tankId, kind, title: kindLabels[kind], detail, date: timestamp, createdAt: timestamp, updatedAt: timestamp });
+    const id = uid("record");
+    addRecord({ id, tankId, kind, title: kindLabels[kind], detail, date: timestamp, createdAt: timestamp, updatedAt: timestamp });
+    return id;
   }
   function addCareRecords(tankId: string, tasks: CareTask[]) {
     if (!tasks.length) return;
@@ -444,6 +464,14 @@ export default function App() {
     }));
     patchData((current) => ({ ...current, records: [...entries, ...current.records] }));
     notify(`メンテナンスの記録を${entries.length}件保存しました`);
+    return entries[0].id;
+  }
+  function undoMaintenance(id: string) {
+    const updatedAt = new Date().toISOString();
+    patchData(current => ({ ...current, records: current.records.map(record =>
+      record.id === id && record.tankId === tank?.id ? { ...record, archived: true, updatedAt } : record
+    ) }));
+    notify("記録を取り消しました");
   }
   function updateRecord(record: AquariumRecord) {
     patchData((current) => ({ ...current, records: current.records.map((item) => item.id === record.id ? { ...record, updatedAt: new Date().toISOString() } : item) }));
@@ -454,6 +482,15 @@ export default function App() {
     patchData((current) => ({ ...current, records: current.records.map((item) => item.id === id ? { ...item, archived: true, updatedAt: new Date().toISOString() } : item) }));
     notify("記録を削除しました");
     back("F-17");
+  }
+  function saveCalendarPlan(tankId: string, date: string, plan: CalendarPlan) {
+    patchData((current) => ({
+      ...current,
+      tanks: current.tanks.map((item) => item.id === tankId
+        ? { ...item, calendarPlans: { ...item.calendarPlans, [date]: plan } }
+        : item),
+    }));
+    notify("予定を保存しました");
   }
   function saveTank(nextTank: Tank) {
     patchData((current) => ({ ...current, tanks: current.tanks.some((item) => item.id === nextTank.id) ? current.tanks.map((item) => item.id === nextTank.id ? nextTank : item) : [...current.tanks, nextTank] }));
@@ -496,35 +533,51 @@ export default function App() {
       chatError: chatError?.key === key ? chatError.message : "",
     };
   }
-  async function sendChat(text: string, conversationKey = tank?.id ?? "") {
+  async function sendChat(text: string, conversationKey = tank?.id ?? "", photo?: string) {
     if (!tank || chatInFlight.current) return;
     chatInFlight.current = true;
     setChatError(undefined);
     setPendingChatKey(conversationKey);
     setChatStatus("AI相談を準備しています…");
-    const currentTankId = tank.id;
-    const userMessage: ChatMessage = { id: uid("chat"), role: "user", text, createdAt: new Date().toISOString() };
+    const userMessage: ChatMessage = { id: uid("chat"), role: "user", text: photo ? `［画像を添付］\n${text}` : text, photo, createdAt: new Date().toISOString() };
     const messages = [...(chatHistory[conversationKey] ?? []), userMessage];
     const pendingHistory = { ...chatHistory, [conversationKey]: messages };
     setChatHistory(pendingHistory);
-    saveChatHistory(pendingHistory);
+    if (!saveChatHistory(pendingHistory) && photo) notify("添付画像を保存できませんでした。ブラウザーの空き容量を確認してください。");
     try {
+      const waterChangeDate = waterChangeSchedule.find(({ id }) => id === tank.id)?.nextWaterChangeDate;
+      const overview = !photo ? answerTankOverview(text, tank, waterChangeDate) : undefined;
+      const context = overview ? "" : buildTankChatContext({
+        tank,
+        records,
+        waterChangeDate,
+        memory: chatMemories[tank.id],
+        previousChats: Object.entries(chatHistory)
+          .filter(([key]) => key !== conversationKey && (key === tank.id || key.startsWith(chatThreadPrefix(tank.id))))
+          .flatMap(([, entries]) => entries)
+          .sort((first, second) => second.createdAt.localeCompare(first.createdAt)),
+        question: text,
+      });
       let answer: string;
-      if (useOllama) {
+      if (overview) {
+        answer = overview;
+      } else if (photo) {
+        answer = await answerPhotoChat(photo, text, context, setChatStatus);
+      } else if (useOllama) {
         const response = await fetch("/api/ai/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: text,
             previousMessages: messages.slice(-5, -1).map(({ role, text }) => ({ role, content: text.slice(0, 360) })),
-            context: JSON.stringify({ tank, records: records.slice(0, 30), memory: chatMemories[currentTankId] ?? "" }),
+            context,
           }),
         });
         const payload = await response.json() as { text?: string; error?: string };
         if (!response.ok || !payload.text) throw new Error(payload.error || "Ollamaから回答を受け取れませんでした。");
         answer = payload.text;
       } else {
-        answer = await answerWithBrowserAi(tank, records, chatMemories[currentTankId] ?? "", messages, setChatStatus);
+        answer = await answerWithBrowserAi(context, messages, setChatStatus);
       }
       const assistantMessage: ChatMessage = { id: uid("chat"), role: "assistant", text: answer, createdAt: new Date().toISOString() };
       const nextHistory = { ...pendingHistory, [conversationKey]: [...messages, assistantMessage] };
@@ -538,6 +591,27 @@ export default function App() {
       setChatStatus("");
     }
   }
+  function deleteChatThread(key: string, title: string) {
+    if (chatInFlight.current || !window.confirm(`「${title}」を本当に削除しますか？`)) return;
+    const nextHistory = { ...chatHistory };
+    delete nextHistory[key];
+    if (!saveChatHistory(nextHistory)) {
+      notify("チャットを削除できませんでした。");
+      return;
+    }
+    setChatHistory(nextHistory);
+    if (activeChatKey === key) {
+      setChatThreadKey("");
+      setChatError(undefined);
+    }
+    if (chatThreadSettings[key]) {
+      const nextSettings = { ...chatThreadSettings };
+      delete nextSettings[key];
+      if (saveChatThreadSettings(nextSettings)) setChatThreadSettings(nextSettings);
+    }
+    notify("チャットを削除しました");
+  }
+
   function updateChatThreadSettings(key: string, changes: ChatThreadSettings) {
     const next = { ...chatThreadSettings, [key]: { ...chatThreadSettings[key], ...changes } };
     if (saveChatThreadSettings(next)) {
@@ -588,7 +662,12 @@ export default function App() {
   const waterChangeReminders = remindersEnabled ? waterChangeSchedule.filter(
     ({ nextWaterChangeDate }) => nextWaterChangeDate && nextWaterChangeDate <= tomorrow,
   ) : [];
-  const noticeCount = Number(Boolean(data.showWelcomeNotice)) + Number(showReturnGreeting) + waterChangeReminders.length + notifications.length;
+  const planReminders = data.tanks.flatMap((item) => Object.entries(item.calendarPlans ?? {}).flatMap(([start, plan]) =>
+    typeof plan !== "string" && plan.notify && calendarPlanOccursOn(plan, start, today)
+      ? [{ key: `${item.id}:${start}`, tankName: item.name, title: plan.title }]
+      : []));
+  const baseNoticeCount = Number(Boolean(data.showWelcomeNotice)) + Number(showReturnGreeting) + waterChangeReminders.length + notifications.length;
+  const noticeCount = baseNoticeCount + planReminders.length;
   const noticeBell = <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
     <path d="M10 21h4"/>
@@ -610,7 +689,10 @@ export default function App() {
       </li>)}
     </ul>}
     {notifications.length > 0 && <ul>{notifications.map((message, index) => <li key={index}>{message}</li>)}</ul>}
-    {noticeCount === 0 && (showHeading ? <p>現在、通知はありません。</p> : <p className="desktop-notice-empty">通知なし</p>)}
+    {!showHeading && planReminders.length > 0 && <ul>
+      {planReminders.map(({ key, tankName, title }) => <li key={key}>今日の予定「{title}」（{tankName}）</li>)}
+    </ul>}
+    {(showHeading ? baseNoticeCount : noticeCount) === 0 && (showHeading ? <p>現在、通知はありません。</p> : <p className="desktop-notice-empty">通知なし</p>)}
   </section>;
 
   const tankNavigation = <nav className="tank-sidebar-list" aria-label="水槽一覧" onClick={(event) => {
@@ -634,43 +716,43 @@ export default function App() {
       <span>{sidebarTank?.name ?? "水槽を選択"}</span><span aria-hidden="true">⌄</span>
     </Button>
     <nav className="desktop-section-nav" aria-label="ページ移動">
-      {desktopNavigation.map(({ screen: target, label }) => <button key={target} type="button"
+      {desktopNavigation.map(({ screen: target, label, icon }) => <button key={target} type="button" className="sidebar-icon-item"
         aria-current={screen === target ? "page" : undefined}
         onClick={() => {
           if (target === screen) return;
           if (target === "F-12") navigate(target);
           else openPage(target);
-        }}>{label}</button>)}
+        }}><SidebarMenuIcon path={icon}/><span>{label}</span></button>)}
+      <input ref={recordPhotoInput} type="file" accept="image/*" hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (!file || !sidebarTank) return;
+          setTankId(sidebarTank.id);
+          startRecordForm("", "observation", file);
+        }}/>
+      <button type="button" className="sidebar-icon-item" disabled={!sidebarTank || screen === "F-10"}
+        onClick={() => recordPhotoInput.current?.click()}><SidebarMenuIcon path="M3 7h4l2-3h6l2 3h4v13H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/><span>写真から記録</span></button>
+      <button type="button" className="sidebar-icon-item" disabled={!sidebarTank}
+        aria-current={screen === "F-18" ? "page" : undefined}
+        onClick={() => {
+          if (!sidebarTank) return;
+          setTankId(sidebarTank.id);
+          openPage("F-18");
+        }}><SidebarMenuIcon path="M4 4h16v16H4zM8 8h8m-8 4h8m-8 4h5"/><span>水槽詳細</span></button>
     </nav>
-    <Button type="button" className="desktop-photo-record-entry" disabled={!sidebarTank || screen === "F-10"}
-      onClick={() => {
-        if (!sidebarTank) return;
-        setTankId(sidebarTank.id);
-        startRecordForm();
-      }}>写真から記録</Button>
-    <Button type="button" variant="ghost" className="desktop-tank-details-link" disabled={!sidebarTank}
-      aria-current={screen === "F-18" ? "page" : undefined}
-      onClick={() => {
-        if (!sidebarTank) return;
-        setTankId(sidebarTank.id);
-        openPage("F-18");
-      }}>選択中の水槽の詳細</Button>
   </div>;
 
   function renderDesktopSidebarContext() {
     switch (screen) {
       case "F-19":
-      case "F-18":
-        return <section className="desktop-sidebar-context" aria-labelledby="sidebar-tank-tools">
-          <h2 id="sidebar-tank-tools">水槽管理</h2>
-          {sidebarTank && <p>{sidebarTank.name}</p>}
-          {sidebarTank && <Button type="button" onClick={() => startTankForm(sidebarTank.id)}>水槽情報を編集</Button>}
+        return desktop && sidebarTank && <section className="desktop-sidebar-context" aria-label="水槽の操作">
+          <Button type="button" className="sidebar-icon-item" onClick={() => startTankForm(sidebarTank.id)}><SidebarMenuIcon path="m4 16 12-12 4 4L8 20H4v-4ZM14 6l4 4"/><span>水槽情報を編集</span></Button>
+          <Button type="button" className="sidebar-icon-item" onClick={() => {
+            setHistoryMonth(new Date());
+            navigate("F-20");
+          }}><SidebarMenuIcon path="M4 5h16v15H4zM8 3v4m8-4v4M4 9h16m-12 4h8m-8 3h5"/><span>月別の記録を見る</span></Button>
         </section>;
-      case "F-17":
-        return <div className="desktop-sidebar-context">
-          <RecordDownload compact key={sidebarTank?.id} records={allRecords} tank={sidebarTank}
-            registeredDate={tankRegistrationDate(sidebarTank)}/>
-        </div>;
       default:
         return null;
     }
@@ -687,6 +769,7 @@ export default function App() {
 
   return <div className={`app-frame ${isOnboarding ? "is-onboarding" : ""} ${screen === "F-10" && !editRecordId ? "is-quick-record" : ""}`} data-desktop-theme={desktopTheme}
     style={{ "--desktop-sidebar-size": `${chatHistoryWidth}vw` } as CSSProperties}>
+    {!isOnboarding && tank?.photo && <img className="tank-page-background" src={tank.photo} alt=""/>}
     {!isOnboarding && !isChatScreen && screen !== "F-16" && <aside className="sidebar" aria-label="サイドバー">
       {desktopSidebarNavigation}
       {renderDesktopSidebarContext()}
@@ -752,22 +835,32 @@ export default function App() {
         </div>
       </header>}
       {!isOnboarding && !isChatScreen && <div className="desktop-page-actions">{desktopAccountActions}</div>}
-      <main className={`main-content ${isTankHome && tank ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""} ${screen === "F-12" ? "chat-screen" : ""} ${screen === "F-17" ? "calendar-screen" : ""} ${screen === "F-13" ? "graph-screen" : ""}`} key={screen}>
+      <main className={`main-content ${screen === "F-19" ? "tank-management-screen" : ""} ${isTankHome && tank ? "tank-home-screen" : ""} ${screen === "F-16" ? "account-screen" : ""} ${screen === "F-12" ? "chat-screen" : ""} ${screen === "F-17" ? "calendar-screen" : ""} ${screen === "F-13" ? "graph-screen" : ""}`} key={screen}>
         {(screen === "F-2" || (isTankHome && !tank)) && (needsProfileRegistration
           ? <FirstProfileSetup onSave={(name, email) => updateProfile(name, email, true)}/>
           : <FirstTankSetup onAdd={() => startTankForm()}/>)}
         {screen === "F-7" && <TankForm key={editTankId || "new"} tank={data.tanks.find((item) => item.id === editTankId)} onSave={saveTank} onCancel={() => back()} onDelete={editTankId ? () => removeTank(editTankId) : undefined}/>}
         {screen === "F-8" && tank && <TankHome key={tank.id} tank={tank} messages={chatHistory[tank.id] ?? []} onSendChat={sendChat} {...chatFeedback(tank.id)} onOpenChat={() => openTankChat(tank.id)} onQuickRecord={(kind) => addQuickRecord(tank.id, kind)} onSaveCare={(tasks) => addCareRecords(tank.id, tasks)} lastFilterCleaning={records.find((record) => record.kind === "care" && record.careTask === "filter")?.date} onSaveMemo={(detail) => addQuickRecord(tank.id, "note", detail)} onSaveMeasurement={addRecord} onEdit={() => startTankForm(tank.id)}/>}
+        {screen === "F-20" && <>
+          <PageHeading title="月別の記録" description={tank?.name ?? ""}
+            action={<Button type="button" onClick={() => back("F-19")}>水槽管理に戻る</Button>}/>
+          <section className="surface-panel monthly-history">
+            <MonthlyHistory records={records} month={historyMonth} setMonth={setHistoryMonth} onOpen={viewRecord}/>
+          </section>
+        </>}
         {screen === "F-19" && !tank && <PageHeading title="水槽管理" description="登録済みの水槽はありません。"/>}
         {(screen === "F-18" || screen === "F-19") && tank && <TankDetails tank={tank}
           management={screen === "F-19"}
+          maintenance={desktop && screen === "F-19" ? <TankMaintenance key={tank.id} records={records} onUndo={undoMaintenance} onRecord={(task) => {
+            if (task === "water" || task === "feeding") return addQuickRecord(tank.id, task);
+            return addCareRecords(tank.id, [task]);
+          }}/> : null}
           nextWaterChangeDate={waterChangeSchedule.find(({ id }) => id === tank.id)?.nextWaterChangeDate}
-          backLabel={history.at(-1) === "F-12" ? "チャットに戻る" : "戻る"}
-          onBack={() => back("F-12")} onEdit={() => startTankForm(tank.id)}/>}
+          onEdit={() => startTankForm(tank.id)}/>}
         {screen === "F-9" && <RecordList records={allRecords} tanks={data.tanks} selectedTank={tank} onAdd={() => startRecordForm()} onOpen={viewRecord} onTank={setTankId} onCalendar={() => openCalendar(tank?.id ?? "")}/>}
         {screen === "F-17" && <div className="calendar-first-tank">{!tank && <FirstTankSetup onAdd={() => startTankForm()}/>}</div>}
-        {screen === "F-17" && <RecordCalendar records={allRecords} tanks={data.tanks} selectedDate={calendarDate} onDateChange={setCalendarDate} displayedMonth={calendarMonth} onMonthChange={showCalendarMonth} selectedTank={calendarTankId ?? ""} waterChangeDate={waterChangeSchedule.find(({ id }) => id === calendarTankId)?.nextWaterChangeDate} onSetWaterChangeDate={(date) => { if (calendarTankId) setWaterChangeSchedule(calendarTankId, date); }} onAdd={() => startRecordForm()} onOpen={viewRecord} onList={() => openPage("F-9")}/>}
-        {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}-${tank?.id ?? ""}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={(history.at(-1) === "F-17" ? calendarTankId : tank?.id) ?? ""} preferredKind={newRecordKind} preferredDate={history.at(-1) === "F-17" ? calendarDate : undefined} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else {
+        {screen === "F-17" && <RecordCalendar records={allRecords} tanks={data.tanks} selectedDate={calendarDate} onDateChange={setCalendarDate} onSavePlan={saveCalendarPlan} displayedMonth={calendarMonth} onMonthChange={showCalendarMonth} selectedTank={calendarTankId ?? ""} waterChangeDate={waterChangeSchedule.find(({ id }) => id === calendarTankId)?.nextWaterChangeDate} onSetWaterChangeDate={(date) => { if (calendarTankId) setWaterChangeSchedule(calendarTankId, date); }} onAdd={() => startRecordForm()} onOpen={viewRecord} onList={() => openPage("F-9")}/>}
+        {screen === "F-10" && <RecordForm key={editRecordId || `new-${newRecordKind}-${tank?.id ?? ""}`} record={data.records.find((item) => item.id === editRecordId)} tanks={data.tanks} preferredTank={(history.at(-1) === "F-17" ? calendarTankId : tank?.id) ?? ""} preferredKind={newRecordKind} initialPhotoFile={recordPhotoFile.current} preferredDate={history.at(-1) === "F-17" ? calendarDate : undefined} onSave={(record) => { if (editRecordId) { updateRecord(record); setRecordId(record.id); setScreen("F-11"); setHistory((items) => items.slice(0, -1)); } else {
           addRecord(record);
           if (history.at(-1) === "F-17") {
             setCalendarTank(record.tankId);
@@ -799,8 +892,13 @@ export default function App() {
             </div>
             <ChatHistoryScroll>
               {chatThreads.length ? <ul>
-                {[...chatThreads].sort((first, second) => Number(second.pinned) - Number(first.pinned)).map(({ key, title, pinned }) => (
+                {[...chatThreads].sort((first, second) => {
+                  if (first.pinned !== second.pinned) return Number(second.pinned) - Number(first.pinned);
+                  return desktop && first.pinned ? tankNameCollator.compare(first.title, second.title) : 0;
+                }).map(({ key, title, pinned }) => (
                   <ChatThreadRow key={key} title={title} pinned={pinned} selected={key === activeChatKey}
+                    photos={(chatHistory[key] ?? []).filter((message) => message.role === "user" && Boolean(message.photo))}
+                    deleteDisabled={Boolean(chatStatus)} onDelete={() => deleteChatThread(key, title)}
                     onSelect={() => {
                       setChatThreadKey(key);
                       setMobileChatHistoryOpen(false);
@@ -812,7 +910,7 @@ export default function App() {
             </ChatHistoryScroll>
           </section>
           <ChatPaneDivider width={chatHistoryWidth} onResize={setChatHistoryWidth}/>
-          <AIChat key={activeChatKey} title={activeChatTitle} desktopActions={desktopAccountActions} tank={tank} onAddTank={() => startTankForm()} messages={chatHistory[activeChatKey] ?? []} memory={tank ? chatMemories[tank.id] ?? "" : ""} onMemorySave={updateChatMemory} onSend={(text) => sendChat(text, activeChatKey)} {...chatFeedback(activeChatKey)}/>
+          <AIChat key={activeChatKey} title={activeChatTitle} desktopActions={desktopAccountActions} tank={tank} onAddTank={() => startTankForm()} messages={chatHistory[activeChatKey] ?? []} memory={tank ? chatMemories[tank.id] ?? "" : ""} onMemorySave={updateChatMemory} onSend={(text, photo) => sendChat(text, activeChatKey, photo)} {...chatFeedback(activeChatKey)}/>
         </>}
         {screen === "F-13" && <DataCharts tank={tank} records={records} onAdd={() => startRecordForm("", "measurement")}/>}
         {screen === "F-14" && <Insights tank={tank} records={records} onAddRecord={() => startRecordForm()}/>}
@@ -1110,12 +1208,110 @@ function equipmentSummary(present?: boolean, details?: string) {
   if (present == null) return "未登録";
   return present ? `あり${details?.trim() ? ` · ${details.trim()}` : ""}` : "なし";
 }
-function TankDetails({ tank, management, nextWaterChangeDate, backLabel, onBack, onEdit }: {
+function MonthlyHistory({ records, month, setMonth, onOpen }: {
+  records: AquariumRecord[];
+  month: Date;
+  setMonth: (date: Date) => void;
+  onOpen: (id: string) => void;
+}) {
+  const year = month.getFullYear();
+  const index = month.getMonth();
+  const start = new Date(year, index, 1).getTime();
+  const end = new Date(year, index + 1, 1).getTime();
+  const days = new Map<number, { items: AquariumRecord[]; counts: Map<string, number> }>();
+  let total = 0;
+  for (const record of records) {
+    const date = new Date(record.date);
+    if (!(date.getTime() >= start && date.getTime() < end)) continue;
+    const day = date.getDate();
+    const group = days.get(day) ?? { items: [], counts: new Map<string, number>() };
+    const label = record.kind === "care" && record.careTask
+      ? careTaskLabels[record.careTask] : kindLabels[record.kind];
+    group.items.push(record);
+    group.counts.set(label, (group.counts.get(label) ?? 0) + 1);
+    days.set(day, group);
+    total++;
+  }
+
+  return <>
+    <div className="history-month">
+      <button type="button" aria-label="前月" onClick={() => setMonth(new Date(year, index - 1, 1))}>‹</button>
+      <strong aria-live="polite">{year}年{index + 1}月</strong>
+      <button type="button" aria-label="翌月" onClick={() => setMonth(new Date(year, index + 1, 1))}>›</button>
+    </div>
+    <div className="history-summary">
+      <h2>記録 {total}件</h2>
+      <button type="button" onClick={() => setMonth(new Date())}>今月に戻る</button>
+    </div>
+    <div className="history-entries" key={start}>
+      {!total && <p>この月の記録はありません。</p>}
+      {[...days].sort(([a], [b]) => b - a).map(([day, { items, counts }]) => {
+        const summary = [...counts].map(([label, count]) => `${label} ×${count}`).join("　");
+        return <details key={day}>
+          <summary>
+            <strong>{day}日（{calendarWeekdays[new Date(year, index, day).getDay()]}）</strong>
+            <span title={summary}>{summary}</span>
+          </summary>
+          {items.map(record => <button key={record.id} type="button" onClick={() => onOpen(record.id)}>
+            <time dateTime={record.date}>{new Date(record.date).toLocaleTimeString("ja-JP", {hour: "2-digit", minute: "2-digit"})}</time>
+            <span>{record.title || kindLabels[record.kind]}{record.detail && `　${record.detail}`}</span>
+          </button>)}
+        </details>;
+      })}
+    </div>
+  </>;
+}
+
+const maintenanceActions = ["water", "feeding", ...careTasks] as const;
+type MaintenanceAction = typeof maintenanceActions[number];
+
+function TankMaintenance({ records, onRecord, onUndo }: {
+  records: AquariumRecord[];
+  onRecord: (task: MaintenanceAction) => string | undefined;
+  onUndo: (id: string) => void;
+}) {
+  const [recent, setRecent] = useState<Partial<Record<MaintenanceAction, string>>>({});
+  const today = dayKey(new Date());
+  return <section className="surface-panel tank-details-panel tank-maintenance">
+    <h2>メンテナンス・日々のお世話</h2>
+    <p>項目をクリックすると、現在の日時で1件記録します。</p>
+    <div className="maintenance-actions">
+      {maintenanceActions.map((task) => {
+        const routine = task === "water" || task === "feeding";
+        const label = routine ? kindLabels[task] : careTaskLabels[task];
+        const last = records.find(record => routine ? record.kind === task
+          : record.kind === "care" && record.careTask === task);
+        const date = last && new Date(last.date);
+        const done = date && dayKey(date) === today;
+        const undoId = recent[task];
+        return <div className="maintenance-item" key={task}>
+          <button type="button" className={done ? "recorded" : ""}
+            onClick={() => {
+              const id = onRecord(task);
+              setRecent(current => ({ ...current, [task]: id }));
+            }}>
+            <strong>{label}</strong>
+            <small>{done ? "✓ 本日 " + date.toLocaleTimeString("ja-JP", {hour: "2-digit", minute: "2-digit"})
+              : date ? "前回 " + date.toLocaleDateString("ja-JP") : "未記録"}</small>
+            <span aria-hidden="true">＋</span>
+          </button>
+          {undoId && <button type="button" className="maintenance-undo"
+            aria-label={label + "の直前の記録を取り消し"}
+            onClick={() => {
+              onUndo(undoId);
+              setRecent(current => ({ ...current, [task]: undefined }));
+            }}>取り消し</button>}
+        </div>;
+      })}
+    </div>
+  </section>;
+}
+
+function TankDetails({ tank, management, maintenance, nextWaterChangeDate, onEdit }: {
   tank: Tank;
   management: boolean;
+  maintenance: ReactNode;
   nextWaterChangeDate?: string;
-  backLabel: string;
-  onBack: () => void;
   onEdit: () => void;
 }) {
   const dimensions = tank.lengthCm && tank.widthCm && tank.heightCm
@@ -1134,11 +1330,11 @@ function TankDetails({ tank, management, nextWaterChangeDate, backLabel, onBack,
     ["その他の機材", otherEquipmentSummary(tank)],
   ];
   return <>
-    <PageHeading title={management ? "水槽管理" : tank.name} description={management ? tank.name : "水槽の詳細"}
-      action={!management && <div className="heading-actions">
-      <Button type="button" onClick={onBack}>{backLabel}</Button>
-      <Button type="button" variant="primary" onClick={onEdit}>水槽情報を編集</Button>
-    </div>}/>
+    {management ? <PageHeading title="水槽管理" description={tank.name}/> : (
+      <div className="tank-details-actions">
+        <Button type="button" variant="primary" onClick={onEdit}>水槽情報を編集</Button>
+      </div>
+    )}
     <div className="tank-details-layout">
       <section className="surface-panel tank-details-panel">
         <h2>基本情報</h2>
@@ -1149,6 +1345,7 @@ function TankDetails({ tank, management, nextWaterChangeDate, backLabel, onBack,
         <Fact label="飼育開始日" value={tank.startedAt}/>
         <Fact label="次回の水換え予定" value={nextWaterChangeDate ?? ""}/>
       </section>
+      {maintenance ?? <>
       <section className="surface-panel tank-details-panel">
         <h2>生体・水草・メモ</h2>
         <Fact label="飼育生体" value={tank.livestockItems?.map(({ name, temperatureMin, temperatureMax }) =>
@@ -1162,6 +1359,7 @@ function TankDetails({ tank, management, nextWaterChangeDate, backLabel, onBack,
         <h2>機材・添加剤</h2>
         {equipment.map(([label, value]) => <Fact key={label} label={label} value={value}/>)}
       </section>
+      </>}
     </div>
   </>;
 }
@@ -1461,11 +1659,64 @@ function dayKey(date: Date) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
-function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedMonth, onMonthChange, selectedTank, waterChangeDate, onSetWaterChangeDate, onAdd, onOpen, onList }: {
+type CalendarRepeatChoice = CalendarRepeatFrequency | "none";
+
+const calendarRepeatOptions: Record<CalendarRepeatChoice, string> = {
+  none: "しない",
+  daily: "毎日",
+  weekly: "毎週",
+  biweekly: "隔週",
+  monthly: "毎月",
+  yearly: "毎年",
+  custom: "カスタム",
+};
+
+const calendarRepeatDays = { daily: 1, weekly: 7, biweekly: 14 };
+
+function calendarPlanOccursOn(plan: CalendarPlan, start: string, date: string) {
+  if (start === date) return true;
+  const firstDay = new Date(start);
+  const day = new Date(date);
+  const elapsedDays = (day.getTime() - firstDay.getTime()) / 86_400_000;
+  if (!(elapsedDays > 0)) return false;
+
+  const frequency = plan.repeatFrequency;
+  if (frequency === "monthly" || frequency === "yearly") {
+    if (frequency === "yearly" && day.getUTCMonth() !== firstDay.getUTCMonth()) return false;
+    const monthEnd = new Date(day);
+    monthEnd.setUTCMonth(day.getUTCMonth() + 1, 0);
+    return day.getUTCDate() === Math.min(firstDay.getUTCDate(), monthEnd.getUTCDate());
+  }
+
+  const interval = !frequency || frequency === "custom" ? plan.repeatEveryDays : calendarRepeatDays[frequency];
+  return Boolean(interval && elapsedDays % interval === 0);
+}
+
+function CalendarPlanChoice<T extends string>({ label, value, options, open, onToggle, onSelect }: {
+  label: string;
+  value: T;
+  options: Record<T, string>;
+  open: boolean;
+  onToggle: () => void;
+  onSelect: (value: T) => void;
+}) {
+  return <div className="calendar-frequency-picker">
+    <Button type="button" aria-label={`${label} ${options[value]}`} aria-expanded={open} onClick={onToggle}>
+      {options[value]} <span className="calendar-frequency-arrows" aria-hidden="true"/>
+    </Button>
+    {open && <div className="surface-panel calendar-frequency-options" role="group" aria-label={label}>
+      {(Object.keys(options) as T[]).map((choice) => <Button key={choice} type="button"
+        aria-pressed={value === choice} onClick={() => onSelect(choice)}>{options[choice]}</Button>)}
+    </div>}
+  </div>;
+}
+
+function RecordCalendar({ records, tanks, selectedDate, onDateChange, onSavePlan, displayedMonth, onMonthChange, selectedTank, waterChangeDate, onSetWaterChangeDate, onAdd, onOpen, onList }: {
   records: AquariumRecord[];
   tanks: Tank[];
   selectedDate: Date;
   onDateChange: (date: Date) => void;
+  onSavePlan: (tankId: string, date: string, plan: CalendarPlan) => void;
   displayedMonth: Date;
   onMonthChange: (date: Date) => void;
   selectedTank: string;
@@ -1476,8 +1727,31 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedM
   onList: () => void;
 }) {
   const desktop = useSyncExternalStore(subscribeToDesktopLayout, isDesktopLayout);
+  const planDialog = useRef<HTMLDialogElement>(null);
+  const [planStart, setPlanStart] = useState("");
+  const [planDraft, setPlanDraft] = useState<CalendarPlan>({ title: "" });
+  const [frequency, setFrequency] = useState<CalendarRepeatChoice>("none");
+  const [openPlanChoice, setOpenPlanChoice] = useState<"frequency" | "notice" | null>(null);
+  const [interval, setIntervalDays] = useState("1");
+  useEffect(() => { planDialog.current?.close(); }, [desktop, selectedTank]);
   const showsRecordKind = (kind: RecordKind) => !desktop || kind === "note" || kind === "observation";
   const tank = tanks.find(({ id }) => id === selectedTank);
+  function plansOn(date: string) {
+    if (!desktop) return [];
+    return Object.entries(tank?.calendarPlans ?? {}).flatMap(([start, saved]) => {
+      const plan = typeof saved === "string" ? { title: saved } : saved;
+      return calendarPlanOccursOn(plan, start, date) ? [{ start, plan }] : [];
+    });
+  }
+
+  function editPlan(start: string, plan: CalendarPlan = { title: "" }) {
+    setPlanStart(start);
+    setPlanDraft(plan);
+    setOpenPlanChoice(null);
+    setFrequency(plan.repeatFrequency ?? (plan.repeatEveryDays ? "custom" : "none"));
+    setIntervalDays(String(plan.repeatEveryDays ?? 1));
+  }
+
   const registeredDate = tankRegistrationDate(tank);
   const milestones = [
     { date: registeredDate, label: "水槽登録日", shortLabel: "登録" },
@@ -1513,6 +1787,10 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedM
     .sort((first, second) => new Date(first.date).getTime() - new Date(second.date).getTime());
   const selectedLabel = selectedDate.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" });
   const selectedDateInput = dateInput(selectedDate.toISOString()).slice(0, 10);
+  const selectedPlans = plansOn(selectedDateInput);
+  const repeatDays = Number(interval);
+  const customRepeat = frequency === "custom";
+  const validInterval = !customRepeat || (Number.isSafeInteger(repeatDays) && repeatDays > 0);
   const isManualWaterChangeDate = tank?.nextWaterChangeDate === selectedDateInput;
 
   return <div className="calendar-layout">
@@ -1524,15 +1802,92 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedM
           <Button onClick={() => onMonthChange(new Date(year, month + 1, 1))} aria-label="次の月">›</Button>
         </div>
       </div>
-      <ul className="calendar-legend" aria-label="記録の種類">
-        {(desktop ? [{ kind: "note", label: "メモ" }, { kind: "observation", label: "観察" }] : calendarKinds).map(({ kind, label }) => <li key={kind} className={`calendar-tag calendar-${kind}`}>{label}</li>)}
-      </ul>
+      {!desktop && <ul className="calendar-legend" aria-label="記録の種類">
+        {calendarKinds.map(({ kind, label }) => <li key={kind} className={`calendar-tag calendar-${kind}`}>{label}</li>)}
+      </ul>}
+      {desktop && <dialog ref={planDialog} className="memo-dialog surface-panel calendar-download-dialog"
+        aria-labelledby="calendar-plan-title" onCancel={(event) => {
+          if (!openPlanChoice) return;
+          event.preventDefault();
+          setOpenPlanChoice(null);
+        }}>
+        <h2 id="calendar-plan-title">{selectedLabel}の予定</h2>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const title = planDraft.title.trim();
+          if (!tank || !title || !validInterval) return;
+          onSavePlan(tank.id, planStart, {
+            title,
+            notes: planDraft.notes?.trim() || undefined,
+            notify: planDraft.notify || undefined,
+            repeatFrequency: frequency === "none" ? undefined : frequency,
+            repeatEveryDays: customRepeat ? repeatDays : undefined,
+          });
+          planDialog.current?.close();
+        }}>
+          {selectedPlans.some(({ start }) => start !== selectedDateInput) && <label className="field">編集する予定
+            <select value={planStart} onChange={(event) => {
+              const start = event.target.value;
+              editPlan(start, selectedPlans.find((item) => item.start === start)?.plan);
+            }}>
+              {!selectedPlans.some(({ start }) => start === selectedDateInput) && <option value={selectedDateInput}>この日に新しい予定</option>}
+              {selectedPlans.map(({ start, plan }) => <option key={start} value={start}>{plan.title}（{start}開始）</option>)}
+            </select>
+          </label>}
+          <label className="field">タイトル
+            <input value={planDraft.title} onChange={(event) => setPlanDraft({ ...planDraft, title: event.target.value })}
+              maxLength={200} required/>
+          </label>
+          <label className="field">メモ（任意）
+            <textarea value={planDraft.notes ?? ""} onChange={(event) => setPlanDraft({ ...planDraft, notes: event.target.value })}
+              rows={3} maxLength={200}/>
+          </label>
+          <div className="field-group calendar-plan-repeat">
+            <div className="settings-row">
+              <span>繰り返し</span>
+              <CalendarPlanChoice label="繰り返し頻度" value={frequency} options={calendarRepeatOptions}
+                open={openPlanChoice === "frequency"}
+                onToggle={() => setOpenPlanChoice((open) => open === "frequency" ? null : "frequency")}
+                onSelect={(choice) => {
+                  setFrequency(choice);
+                  setOpenPlanChoice(null);
+                }}/>
+            </div>
+            {customRepeat && <div className="calendar-plan-interval">
+              <label className="field">間隔（日）
+                <input type="number" min={1} step={1} value={interval}
+                  onChange={(event) => setIntervalDays(event.target.value)} required/>
+              </label>
+            </div>}
+          </div>
+          <div className="field-group calendar-plan-repeat">
+            <div className="settings-row">
+              <span>通知</span>
+              <CalendarPlanChoice label="通知" value={planDraft.notify ? "on" : "off"} options={{ off: "しない", on: "する" }}
+                open={openPlanChoice === "notice"}
+                onToggle={() => setOpenPlanChoice((open) => open === "notice" ? null : "notice")}
+                onSelect={(choice) => {
+                  setPlanDraft({ ...planDraft, notify: choice === "on" });
+                  setOpenPlanChoice(null);
+                }}/>
+            </div>
+          </div>
+          {planStart !== selectedDateInput && <p className="field-hint">変更は繰り返し予定全体に反映されます。</p>}
+          <div className="form-footer">
+            <Button type="button" onClick={() => planDialog.current?.close()}>キャンセル</Button>
+            <span/>
+            <Button type="submit" variant="primary" disabled={!planDraft.title.trim() || !validInterval}>予定を保存</Button>
+          </div>
+        </form>
+      </dialog>}
       <div className="calendar-days">
         {calendarWeekdays.map((weekday) => <span className="calendar-weekday" key={weekday}>{weekday}</span>)}
         {Array.from({ length: cellCount }, (_, index) => {
           const date = new Date(year, month, index + 1 - start);
           const outsideMonth = date.getMonth() !== month;
           const key = dayKey(date);
+          const day = dateInput(date.toISOString()).slice(0, 10);
+          const plans = plansOn(day);
           const dayRecords = recordsByDay.get(key) ?? [];
           const counts = new Map<RecordKind, number>();
           for (const { kind } of dayRecords) {
@@ -1542,11 +1897,20 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedM
           const dayMilestones = milestonesForDay(key);
           const label = [
             `${date.getMonth() + 1}月${date.getDate()}日`,
+            ...plans.map(({ plan }) => `予定 ${plan.title}`),
             ...dayMilestones.map(({ label }) => label),
             ...activities.map(([kind, count]) => `${kindLabels[kind]}${count}件`),
           ].join("、");
 
-          return <button key={key} type="button" className={outsideMonth ? "calendar-day calendar-day-outside" : "calendar-day"} onClick={() => onDateChange(date)} disabled={registeredDate !== undefined && date < registeredDate}
+          return <button key={key} type="button" className={outsideMonth ? "calendar-day calendar-day-outside" : "calendar-day"} onClick={() => {
+              onDateChange(date);
+              if (desktop && tank) {
+                const existing = plans.find(({ start }) => start === day) ?? plans[0];
+                editPlan(existing?.start ?? day, existing?.plan);
+                planDialog.current?.showModal();
+              }
+            }} aria-haspopup={desktop && tank ? "dialog" : undefined}
+            disabled={desktop ? !tank : registeredDate !== undefined && date < registeredDate}
             aria-label={label} aria-pressed={key === selectedKey} aria-current={key === todayKey ? "date" : undefined}>
             <span className="calendar-day-heading" aria-hidden="true">
               <span className="calendar-date-number">{date.getDate()}</span>
@@ -1558,6 +1922,7 @@ function RecordCalendar({ records, tanks, selectedDate, onDateChange, displayedM
               </span>}
             </span>
             <span className="calendar-day-tags" aria-hidden="true">
+              {plans.map(({ start, plan }) => <span key={start} className="calendar-tag calendar-note" title={plan.title}>{plan.title}</span>)}
               {activities.map(([kind, count]) => <span className={`calendar-tag calendar-${kind}`} key={kind}>
                 {calendarRecordLabels[kind]}{count > 1 ? `×${count}` : ""}
               </span>)}
@@ -1610,7 +1975,7 @@ function recordKindLabel(record: AquariumRecord) {
   return record.kind === "care" && record.careTask ? careTaskLabels[record.careTask] ?? kindLabels.care : kindLabels[record.kind];
 }
 
-function RecordDownload({ records, tank, registeredDate, compact = false }: { records: AquariumRecord[]; tank?: Tank; registeredDate?: Date; compact?: boolean }) {
+function RecordDownload({ records, tank, registeredDate }: { records: AquariumRecord[]; tank?: Tank; registeredDate?: Date }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [period, setPeriod] = useState<"month" | "all" | "range">("month");
   const [month, setMonth] = useState("");
@@ -1682,18 +2047,11 @@ function RecordDownload({ records, tank, registeredDate, compact = false }: { re
   }
 
   return <>
-    <Button className={`calendar-download-button${compact ? " calendar-download-compact" : ""}`}
-      aria-label={compact ? "データをダウンロード" : undefined} title={compact ? "データをダウンロード" : undefined}
+    <Button className="calendar-download-button"
       aria-haspopup="dialog" disabled={!tank} onClick={() => {
       setError("");
       dialog.current?.showModal();
-    }}>{compact ? <>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/>
-      </svg>
-      <span>ダウンロード</span>
-    </> : "データをダウンロード"}</Button>
+    }}>データをダウンロード</Button>
     <dialog ref={dialog} className="memo-dialog surface-panel calendar-download-dialog" aria-labelledby="record-download-title"
       onCancel={(event) => { if (exporting) event.preventDefault(); }}>
       <div className="panel-title-row">
@@ -1746,14 +2104,15 @@ function RecordDownload({ records, tank, registeredDate, compact = false }: { re
   </>;
 }
 
-function RecordForm({ record, tanks, preferredTank, preferredKind, preferredDate, onSave, onCancel }: { record?: AquariumRecord; tanks: Tank[]; preferredTank: string; preferredKind: RecordKind; preferredDate?: Date; onSave: (record: AquariumRecord) => void; onCancel: () => void }) {
+function RecordForm({ record, tanks, preferredTank, preferredKind, preferredDate, initialPhotoFile, onSave, onCancel }: { record?: AquariumRecord; tanks: Tank[]; preferredTank: string; preferredKind: RecordKind; preferredDate?: Date; initialPhotoFile?: File; onSave: (record: AquariumRecord) => void; onCancel: () => void }) {
   const desktop = useSyncExternalStore(subscribeToDesktopLayout, isDesktopLayout);
   const video = useRef<HTMLVideoElement>(null);
   const camera = useRef<MediaStream | null>(null);
   const analysis = useRef<AbortController | null>(null);
   const mounted = useRef(false);
   const [cameraState, setCameraState] = useState<"closed" | "opening" | "ready" | "streaming">("closed");
-  const [photoStatus, setPhotoStatus] = useState("");
+  const [selectedPhotoFile, setSelectedPhotoFile] = useState(initialPhotoFile);
+  const [photoStatus, setPhotoStatus] = useState(initialPhotoFile ? "写真を読み込んでいます…" : "");
   const [analysisPhoto, setAnalysisPhoto] = useState("");
   const [photoDraftReady, setPhotoDraftReady] = useState(false);
   useEffect(() => {
@@ -1772,6 +2131,7 @@ function RecordForm({ record, tanks, preferredTank, preferredKind, preferredDate
     setCameraState("closed");
     setPhotoStatus("");
     setAnalysisPhoto("");
+    setSelectedPhotoFile(undefined);
   }, [desktop]);
   const [kind, setKind] = useState<RecordKind>(record?.kind ?? preferredKind);
   const [careTask, setCareTask] = useState<CareTask | "">(record?.careTask ?? "");
@@ -1786,6 +2146,25 @@ function RecordForm({ record, tanks, preferredTank, preferredKind, preferredDate
   const [temperature, setTemperature] = useState(record?.temperature?.toString() ?? ""); const [ph, setPh] = useState(record?.ph?.toString() ?? ""); const [ammonia, setAmmonia] = useState(record?.ammonia?.toString() ?? ""); const [nitrite, setNitrite] = useState(record?.nitrite?.toString() ?? ""); const [nitrate, setNitrate] = useState(record?.nitrate?.toString() ?? "");
   const [mood, setMood] = useState<AquariumRecord["mood"]>(record?.mood); const [error, setError] = useState("");
   const [photo, setPhoto] = useState(record?.photo ?? "");
+  useEffect(() => {
+    if (!desktop || !selectedPhotoFile) return;
+    let active = true;
+    setError("");
+    setPhotoStatus("写真を読み込んでいます…");
+    void imageToData(selectedPhotoFile).then((image) => {
+      if (!active) return;
+      setAnalysisPhoto(image);
+      setPhotoDraftReady(false);
+    }).catch((reason: Error) => {
+      if (active) setError(reason.message);
+    }).finally(() => {
+      if (!active) return;
+      setPhotoStatus("");
+      setSelectedPhotoFile(undefined);
+    });
+    return () => { active = false; };
+  }, [desktop, selectedPhotoFile]);
+
   function stopCamera() {
     camera.current?.getTracks().forEach((track) => track.stop());
     camera.current = null;
@@ -1873,13 +2252,7 @@ function RecordForm({ record, tanks, preferredTank, preferredKind, preferredDate
             const file = event.currentTarget.files?.[0];
             if (!file) return;
             event.currentTarget.value = "";
-            setError("");
-            setPhotoStatus("写真を読み込んでいます…");
-            void imageToData(file).then((image) => {
-              if (!isDesktopLayout()) return;
-              setAnalysisPhoto(image);
-              setPhotoDraftReady(false);
-            }).catch((reason: Error) => setError(reason.message)).finally(() => setPhotoStatus(""));
+            setSelectedPhotoFile(file);
           }}/>
       </label>
       <video ref={video} className="record-camera-preview" autoPlay muted playsInline
@@ -1952,16 +2325,43 @@ function ChatHistoryScroll({ children }: { children: ReactNode }) {
   return <div className="chat-thread-scroll" ref={scrollArea}><div ref={content}>{children}</div></div>;
 }
 
-function ChatThreadRow({ title, pinned, selected, onSelect, onRename, onPinToggle }: {
+function ChatThreadRow({ title, pinned, selected, photos, deleteDisabled, onDelete, onSelect, onRename, onPinToggle }: {
   title: string;
   pinned: boolean;
   selected: boolean;
+  photos: ChatMessage[];
+  deleteDisabled: boolean;
+  onDelete: () => void;
   onSelect: () => void;
   onRename: (title: string) => void;
   onPinToggle: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const menu = useRef<HTMLDetailsElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const popoverId = useId();
+  const gallery = useRef<HTMLDialogElement>(null);
+  const galleryTitleId = useId();
+
+  function closeMenu() {
+    if (menu.current) menu.current.open = false;
+    popover.current?.hidePopover?.();
+  }
+
+  function beginRename() {
+    closeMenu();
+    setDraft(title.slice(0, 120));
+  }
+
+  const pinMenuAction = <Button type="button" className="desktop-chat-menu-extra"
+    onClick={() => { closeMenu(); onPinToggle(); }}>{pinned ? "ピン留めを解除" : "ピン留め"}</Button>;
+
+  const desktopMenuActions = <>
+    <Button type="button" className="desktop-chat-menu-extra" variant="danger" disabled={deleteDisabled}
+      onClick={() => { closeMenu(); onDelete(); }}>チャットの削除</Button>
+    <Button type="button" className="desktop-chat-menu-extra"
+      onClick={() => { closeMenu(); gallery.current?.showModal(); }}>共有資料</Button>
+  </>;
 
   if (draft !== undefined) {
     return <li><form className="chat-thread-rename" onSubmit={(event) => {
@@ -1981,13 +2381,38 @@ function ChatThreadRow({ title, pinned, selected, onSelect, onRename, onPinToggl
     <Button className="chat-thread-title" title={title} aria-current={selected ? "true" : undefined} onClick={onSelect}>{title}</Button>
     <button className="chat-thread-pin" type="button" aria-label={pinned ? "固定を解除" : "固定する"} aria-pressed={pinned}
       title={pinned ? "固定を解除" : "固定する"} onClick={onPinToggle}>📌</button>
+    <button className="chat-thread-popover-trigger" type="button" popoverTarget={popoverId}
+      aria-label="チャットの操作" title="チャットの操作" onClick={(event) => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const panel = popover.current;
+        if (!panel) return;
+        panel.style.left = `${bounds.right + 8}px`;
+        panel.style.top = `${Math.max(4, Math.min(bounds.top, window.innerHeight - 190))}px`;
+        panel.style.maxWidth = `${window.innerWidth - bounds.right - 16}px`;
+      }}>…</button>
+    <div className="surface-panel chat-thread-popover" id={popoverId} popover="auto" ref={popover}>
+      {pinMenuAction}
+      <Button type="button" onClick={beginRename}>名前の変更</Button>
+      {desktopMenuActions}
+    </div>
     <details className="chat-thread-menu" name="chat-thread-menu" ref={menu}>
       <summary aria-label="チャットの操作" title="チャットの操作">…</summary>
-      <button type="button" onClick={() => {
-        if (menu.current) menu.current.open = false;
-        setDraft(title.slice(0, 120));
-      }}>名前を変更</button>
+      {pinMenuAction}
+      <button type="button" onClick={beginRename}>名前を変更</button>
+      {desktopMenuActions}
     </details>
+    <dialog ref={gallery} className="surface-panel memo-dialog chat-shared-gallery" aria-labelledby={galleryTitleId}>
+      <div className="panel-title-row">
+        <h2 id={galleryTitleId}>共有資料</h2>
+        <Button type="button" onClick={() => gallery.current?.close()}>閉じる</Button>
+      </div>
+      {photos.length ? <ul className="chat-shared-photos">
+        {photos.map(({ id, photo, createdAt }) => <li key={id}>
+          <img src={photo} alt="チャットに添付した写真"/>
+          <time dateTime={createdAt}>{dateTime(createdAt)}</time>
+        </li>)}
+      </ul> : <p>保存済みの共有写真はありません。</p>}
+    </dialog>
   </li>;
 }
 
@@ -2037,9 +2462,13 @@ function ChatPaneDivider({ width, onResize }: { width: number; onResize: (width:
   />;
 }
 
-function AIChat({ title, desktopActions, tank, onAddTank, messages, memory, onMemorySave, onSend, chatStatus, chatError }: { title: string; desktopActions: ReactNode; tank?: Tank; onAddTank: () => void; messages: ChatMessage[]; memory: string; onMemorySave: (tankId: string, note: string) => void; onSend: (text: string) => void; chatStatus: string; chatError: string }) {
+function AIChat({ title, desktopActions, tank, onAddTank, messages, memory, onMemorySave, onSend, chatStatus, chatError }: { title: string; desktopActions: ReactNode; tank?: Tank; onAddTank: () => void; messages: ChatMessage[]; memory: string; onMemorySave: (tankId: string, note: string) => void; onSend: (text: string, photo?: string) => void; chatStatus: string; chatError: string }) {
   const desktop = useSyncExternalStore(subscribeToDesktopLayout, isDesktopLayout);
   const [input, setInput] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState("");
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const [memoryDraft, setMemoryDraft] = useState(memory);
   const messageList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2048,11 +2477,35 @@ function AIChat({ title, desktopActions, tank, onAddTank, messages, memory, onMe
   }, [messages]);
   useEffect(() => setMemoryDraft(memory), [tank?.id, memory]);
   const ideas = ["最近の水温の変化を教えて", "水換えの記録を振り返りたい", "生体の様子で見るポイントは？"];
-  function submit(event: FormEvent) { event.preventDefault(); if (!tank || !input.trim() || chatStatus) return; onSend(input.trim()); setInput(""); }
+  const attachedPhoto = desktop ? photo : "";
+  const canSend = Boolean(tank && (input.trim() || attachedPhoto) && !chatStatus && !photoLoading);
+  async function choosePhoto(file: File) {
+    setPhotoLoading(true);
+    setPhotoError("");
+    try {
+      setPhoto(await imageToData(file, 512));
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : "画像を読み込めませんでした。");
+    } finally {
+      setPhotoLoading(false);
+    }
+  }
+
+  function sendMessage(text: string) {
+    if (!tank || chatStatus || photoLoading || (!text && !attachedPhoto)) return;
+    onSend(text || "この画像で確認できることを教えてください。", attachedPhoto || undefined);
+    setInput("");
+    setPhoto("");
+    setPhotoError("");
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    sendMessage(input.trim());
+  }
   return <div className="chat-layout">
     {useOllama && <div className="chat-disclaimer"><span>✳</span><div><b>AIの処理について</b><p>質問と水槽の記録は、開発サーバー経由でOllamaに送信されます。</p></div><i>AI</i></div>}
     <div className="chat-window">
-      {desktop && tank?.photo && <img className="desktop-chat-tank-background" src={tank.photo} alt=""/>}
       <header className="desktop-chat-title"><h2 title={title}>{title}</h2>{desktopActions}</header>
       {tank && <details className="chat-memory" open={Boolean(memory)}><summary>この水槽について覚えておくメモ{memory ? "・登録済み" : "・未登録"}</summary><p>次の相談でも確認したい生体や気になる変化を記録します。</p><textarea value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} rows={3} maxLength={1200} placeholder="例：メダカを飼育中。最近、餌を食べる量が少し減った気がする。"/><div className="chat-memory-footer"><small>{memoryDraft.length}/1200文字・この水槽だけに保存</small><Button variant="primary" onClick={() => onMemorySave(tank.id, memoryDraft.trim())}>メモを保存</Button></div></details>}
       <div className="chat-messages" ref={messageList} role="log" aria-label="アクマとの会話">
@@ -2061,20 +2514,36 @@ function AIChat({ title, desktopActions, tank, onAddTank, messages, memory, onMe
           <h1>{tank ? "水槽について、何を相談しますか？" : "先に水槽を登録してください"}</h1>
           {!tank && <Button type="button" className="desktop-chat-add-tank" variant="primary" onClick={onAddTank}>水槽を登録する</Button>}
           {tank && <div className="prompt-suggestions">
-            {ideas.map((idea) => <button key={idea} type="button" disabled={!!chatStatus} onClick={() => onSend(idea)}>{idea}</button>)}
+            {ideas.map((idea) => <button key={idea} type="button" disabled={!!chatStatus || photoLoading} onClick={() => sendMessage(idea)}>{idea}</button>)}
           </div>}
         </div>}
         {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}>
           {message.role === "assistant" && <span className="chat-avatar" aria-hidden="true">✳</span>}
           <div>
             {message.role === "assistant" && <b>アクマ</b>}
+            {desktop && message.role === "user" && message.photo && <img className="chat-shared-image" src={message.photo} alt="添付した写真"/>}
             <p>{message.text}</p>
           </div>
         </div>)}
       </div>
       <div className="chat-composer">
         <ChatStatus status={chatStatus} error={chatError}/>
+        {desktop && photoError && <p className="form-error" role="alert">{photoError}</p>}
+        {desktop && photoLoading && <p className="muted-copy" role="status">画像を読み込んでいます…</p>}
+        {attachedPhoto && <div className="chat-attachment-preview">
+          <img src={attachedPhoto} alt="添付する画像のプレビュー"/>
+          <Button type="button" onClick={() => setPhoto("")} disabled={photoLoading}>画像を外す</Button>
+        </div>}
         <form className="chat-input" onSubmit={submit}>
+          {desktop && <>
+            <input ref={fileInput} type="file" accept="image/*" hidden onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void choosePhoto(file);
+            }}/>
+            <button type="button" className="chat-attach-button" aria-label="画像を添付" title="画像を添付"
+              disabled={!tank || photoLoading || Boolean(chatStatus)} onClick={() => fileInput.current?.click()}>＋</button>
+          </>}
           <input className="mobile-chat-input" value={input} onChange={(event) => setInput(event.target.value)}
             placeholder="アクマに相談する" aria-label="相談内容" disabled={!tank}/>
           <textarea className="desktop-chat-input" rows={1} value={input} onChange={(event) => setInput(event.target.value)}
@@ -2084,7 +2553,7 @@ function AIChat({ title, desktopActions, tank, onAddTank, messages, memory, onMe
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
             }}/>
-          <button type="submit" disabled={!input.trim() || !tank || !!chatStatus} aria-label="送信">↑</button>
+          <button type="submit" disabled={!canSend} aria-label="送信">↑</button>
         </form>
       </div>
     </div>
